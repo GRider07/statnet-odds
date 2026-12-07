@@ -17,6 +17,21 @@ const CALL_MS = 15000, GAP_MS = 1500;
 export const TOURS = { ACB: 'Spanyol bajnokság', GEOB: 'Georgiai bajnokság', DBBF: 'Dán bajnokság', CBFFE: 'Cseh bajnokság' };   // templateName, exact
 const OUT = path.join(import.meta.dirname, '..', 'pipeline-cache', 'winprob', 'tippmix-intl');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// one slow market page failed the whole run (12-05..12-07: "timeout .../match-odds/market-group/Nepszeru"): a game's market
+// page that times out is asked once more, then the game is listed without prices (as one Pro has not priced yet). A third
+// such game, a timeout anywhere else, or any other error (a 403 above all) still fails the run.
+let skipped = 0;
+const patient = (dump) => async (topic) => {
+  for (let i = 0; ; i++) {
+    try { return await dump(topic); } catch (e) {
+      if (!/^timeout /.test(e.message) || !topic.includes('/match-odds/')) throw e;
+      if (i === 0) { await sleep(GAP_MS); continue; }
+      if (++skipped > 2) throw new Error(e.message + ` (${skipped} games without a reply: Pro is not answering)`);
+      console.log(`::warning::no reply twice for ${topic}: the game is listed without prices`);
+      return [];
+    }
+  }
+};
 
 // shortcut: a copy of tippmix-nba-read.mjs's session (that file runs on import); move both to one module if a third reader appears
 const session = () => new Promise((resolve, reject) => {
@@ -57,7 +72,7 @@ export async function readIntl() {
       leagues[code] = [];
       for (const m of recs.filter((x) => x._type === 'MATCH' && (x.statusId === '1' || x.statusId === '2'))) {
         await sleep(GAP_MS);
-        const px = readProMarkets(await s.dump(`/sports/${OP}/hu/${m.id}/match-odds/market-group/Nepszeru`), m);
+        const px = readProMarkets(await patient(s.dump)(`/sports/${OP}/hu/${m.id}/match-odds/market-group/Nepszeru`), m);
         const lv = m.statusId === '2' ? readProLive(recs, m) : null;   // score "home:away" + quarter, from the same overview dump
         leagues[code].push({ proId: m.id, start: new Date(m.startTime).toISOString(), live: m.statusId === '2', sc: lv && lv.sc, st: lv && lv.st, home: m.homeParticipantName, away: m.awayParticipantName, ml: px.ml, ml1: px.ml1, hc: px.hc, tot: px.tot });
       }

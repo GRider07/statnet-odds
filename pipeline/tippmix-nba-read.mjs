@@ -17,6 +17,21 @@ const UA = 'StatNet research (NBA prices for model comparison, read every 30 min
 const CALL_MS = 15000, GAP_MS = 1500;
 const OUT = path.join(import.meta.dirname, '..', 'pipeline-cache', 'nba-oracle', 'tippmix-nba');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// one slow market page failed the whole run (12-05..12-07: "timeout .../match-odds/market-group/Nepszeru"): a game's market
+// page that times out is asked once more, then the game is listed without prices (as one Pro has not priced yet). A third
+// such game, a timeout anywhere else, or any other error (a 403 above all) still fails the run.
+let skipped = 0;
+const patient = (dump) => async (topic) => {
+  for (let i = 0; ; i++) {
+    try { return await dump(topic); } catch (e) {
+      if (!/^timeout /.test(e.message) || !topic.includes('/match-odds/')) throw e;
+      if (i === 0) { await sleep(GAP_MS); continue; }
+      if (++skipped > 2) throw new Error(e.message + ` (${skipped} games without a reply: Pro is not answering)`);
+      console.log(`::warning::no reply twice for ${topic}: the game is listed without prices`);
+      return [];
+    }
+  }
+};
 
 const session = () => new Promise((resolve, reject) => {
   const ws = new WebSocket(`wss://${HOST}/v2`, { protocols: ['wamp.2.json'], headers: { Origin: ORIGIN, 'User-Agent': UA } });
@@ -46,7 +61,7 @@ const session = () => new Promise((resolve, reject) => {
 
 const s = await session().catch((e) => { console.error('FAILED: ' + e.message + ' (a 403 here means Pro refuses this client: stop, do not retry around it)'); process.exit(1); });
 try {
-  const { tours, games } = await readNba(s.dump, () => sleep(GAP_MS));
+  const { tours, games } = await readNba(patient(s.dump), () => sleep(GAP_MS));
   if (process.argv.includes('--list')) { for (const t of tours) console.log(t.id, '|', t.name, '|', t.templateName, '|', t.shortTranslatedName); process.exit(0); }
   if (!games.length) { console.log(`no NBA games on Pro (${tours.length} basketball tournaments; --list shows their names)`); process.exit(2); }
   fs.mkdirSync(OUT, { recursive: true });
