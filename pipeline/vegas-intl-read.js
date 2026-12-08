@@ -14,7 +14,7 @@ const feed = (id) => `https://hu-sb2frontend-altenar2.biahosted.com/api/widget/G
 const OUT = path.join(__dirname, '..', 'pipeline-cache', 'winprob', 'vegas-intl');
 
 async function read() {
-  const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: process.platform === 'linux' ? ['--no-sandbox'] : [] });
+  const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, timeout: 90000, args: process.platform === 'linux' ? ['--no-sandbox'] : [] });   // a cold runner's Chrome took >30 s (the default) 4x in Nov-Dec
   try {
     const page = await browser.newPage();
     await page.goto('https://vegas.hu/sports', { waitUntil: 'networkidle2', timeout: 60000 });

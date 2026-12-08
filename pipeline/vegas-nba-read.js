@@ -48,7 +48,7 @@ async function ladders(page, j, hours = 36) {
 }
 
 async function read() {
-  const browser = await require('puppeteer-core').launch({ executablePath: CHROME, headless: true, args: process.platform === 'linux' ? ['--no-sandbox'] : [] });
+  const browser = await require('puppeteer-core').launch({ executablePath: CHROME, headless: true, timeout: 90000, args: process.platform === 'linux' ? ['--no-sandbox'] : [] });   // a cold runner's Chrome took >30 s (the default) 4x in Nov-Dec
   try {
     const page = await browser.newPage();
     await page.goto('https://vegas.hu/sports', { waitUntil: 'networkidle2', timeout: 60000 });

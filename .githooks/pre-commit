@@ -1,0 +1,20 @@
+#!/bin/sh
+# refuses a commit whose staged GitHub workflow file GitHub could not read: such a file fails every run of that workflow
+# without a single step (12-03 upcoming-refresh, 12-06 backtest-dryrun + rebuild-model). Enabled per clone with
+#   git config core.hooksPath .githooks
+# No python with PyYAML here: warns and lets the commit through.
+files=$(git diff --cached --name-only --diff-filter=ACM -- '.github/workflows/*.yml' '.github/workflows/*.yaml')
+[ -z "$files" ] && exit 0
+py=$(command -v python3 || command -v python)
+if [ -z "$py" ] || ! "$py" -c "import yaml" 2>/dev/null; then echo "pre-commit: no python + PyYAML, workflow files not checked"; exit 0; fi
+bad=0
+for f in $files; do
+  if ! err=$(git show ":$f" | "$py" -c "import sys, yaml
+d = yaml.safe_load(sys.stdin.buffer.read().decode('utf-8'))
+assert isinstance(d, dict) and isinstance(d.get('jobs'), dict) and d['jobs'], 'no jobs: block'" 2>&1); then
+    echo "pre-commit: $f is not a valid workflow file (every run of it would fail):"
+    echo "$err" | tail -n 4 | sed 's/^/    /'
+    bad=1
+  fi
+done
+exit $bad

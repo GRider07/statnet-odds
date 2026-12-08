@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read   # soft-fail.js looks up the previous run
 concurrency:
   group: intl-watch
   cancel-in-progress: false
@@ -17,12 +18,14 @@ jobs:
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       CHROME_PATH: /usr/bin/google-chrome
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: npm ci --prefix pipeline --no-audit --no-fund
         env: { PUPPETEER_SKIP_DOWNLOAD: 'true' }
-      - run: node pipeline/vegas-intl-read.js --r2
-      - run: node pipeline/tippmix-intl-read.mjs --r2
+      # soft-fail.js: one miss is a warning, a second miss in a row of the same book fails the run
+      - run: node pipeline/soft-fail.js odds/vegas/intl-latest.json.gz -- node pipeline/vegas-intl-read.js --r2
+      - run: node pipeline/soft-fail.js odds/tippmix/intl-latest.json.gz -- node pipeline/tippmix-intl-read.mjs --r2
         if: ${{ !cancelled() }}

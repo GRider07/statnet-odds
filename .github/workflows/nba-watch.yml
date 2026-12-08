@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read   # soft-fail.js looks up the previous run
 concurrency:
   group: nba-watch
   cancel-in-progress: false
@@ -18,6 +19,7 @@ jobs:
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       CHROME_PATH: /usr/bin/google-chrome
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -28,9 +30,10 @@ jobs:
       # the PDF. A failure here must not stop the price reads.
       - run: sudo apt-get install -y -qq poppler-utils >/dev/null && node pipeline/nba-injury-read.js --r2
         continue-on-error: true
-      - run: node pipeline/vegas-nba-read.js --r2
+      # soft-fail.js: one miss is a warning, a second miss in a row of the same book fails the run
+      - run: node pipeline/soft-fail.js odds/vegas/nba-latest.json.gz -- node pipeline/vegas-nba-read.js --r2
       # a failure in one book must not hide the others; a Tippmix 403 fails that step only (stop there, do not route around it)
-      - run: node pipeline/tippmix-nba-read.mjs --r2
+      - run: node pipeline/soft-fail.js odds/tippmix/nba-latest.json.gz -- node pipeline/tippmix-nba-read.mjs --r2
         if: ${{ !cancelled() }}
-      - run: node pipeline/polymarket-nba-read.js --r2
+      - run: node pipeline/soft-fail.js odds/polymarket/nba-latest.json.gz -- node pipeline/polymarket-nba-read.js --r2
         if: ${{ !cancelled() }}
