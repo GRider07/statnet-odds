@@ -37,3 +37,6 @@ jobs:
         if: ${{ !cancelled() }}
       - run: node pipeline/soft-fail.js odds/polymarket/nba-latest.json.gz -- node pipeline/polymarket-nba-read.js --r2
         if: ${{ !cancelled() }}
+      # every spread/total line of the upcoming games (the Polymarket ladder study), its own step so it never costs the moneyline read
+      - run: node pipeline/soft-fail.js odds/polymarket/nba-lines-latest.json.gz -- node pipeline/polymarket-nba-read.js --lines --r2
+        if: ${{ !cancelled() }}
