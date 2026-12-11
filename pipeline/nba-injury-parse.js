@@ -8,7 +8,8 @@ const TEAMS = ['Atlanta Hawks', 'Boston Celtics', 'Brooklyn Nets', 'Charlotte Ho
 function parse(txt) {
   const rows = [];
   let date = null, matchup = null, team = null;
-  const re = new RegExp(`^(.*?)([A-Z][A-Za-z'.\\- ]*(?: (?:Jr\\.|Sr\\.|II|III|IV))?, [A-Z][A-Za-z'.\\- ]*?) (${STATUS})\\b`);
+  // surnames may start with lower-case particles ("da Silva, Tristan", "van der Plas"): before 12-11 those rows were dropped
+  const re = new RegExp(`^(.*?)((?:[a-z][a-z'.]{0,3} )*[A-Z][A-Za-z'.\\- ]*(?: (?:Jr\\.|Sr\\.|II|III|IV))?, [A-Z][A-Za-z'.\\- ]*?) (${STATUS})\\b`);
   for (let l of txt.split(/\r?\n/)) {
     const d = l.match(/^(\d\d\/\d\d\/\d{4}) /); if (d) { date = d[1]; l = l.slice(d[0].length); }
     const t = l.match(/^\d\d:\d\d \(ET\) /); if (t) l = l.slice(t[0].length);
@@ -20,7 +21,7 @@ function parse(txt) {
   return rows;
 }
 // self-check on a known line pattern
-{ const r = parse('01/15/2026 07:00 (ET) PHX@DET Phoenix Suns Booker, Devin Out Injury/Illness - Left Ankle; Sprain\nPippen Jr., Scotty Out\nInjury/Illness - x');
-  if (r.length !== 2 || r[0].player !== 'Devin Booker' || r[1].player !== 'Scotty Pippen Jr.' || r[1].team !== 'Phoenix Suns') throw new Error('parser self-check failed: ' + JSON.stringify(r)); }
+{ const r = parse('01/15/2026 07:00 (ET) PHX@DET Phoenix Suns Booker, Devin Out Injury/Illness - Left Ankle; Sprain\nPippen Jr., Scotty Out\nInjury/Illness - x\nda Silva, Tristan Questionable Injury/Illness - x');
+  if (r.length !== 3 || r[0].player !== 'Devin Booker' || r[1].player !== 'Scotty Pippen Jr.' || r[1].team !== 'Phoenix Suns' || r[2].player !== 'Tristan da Silva') throw new Error('parser self-check failed: ' + JSON.stringify(r)); }
 
 module.exports = { parse, TEAMS };
