@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // polymarket-nba-lines-history.js — hourly price path of every full-game spread, total and moneyline market of the NBA
 // games on Polymarket, for the ladder study (how the ±1.5..±34.5 lines are priced and what they paid). The full ladder
-// exists from 2026/27 (2025/26 games had ~4 spread lines). The CLOB host refuses connections from Hungary, so this runs
+// exists from 2026/27 (2025/26 games had ~4 spread lines). Polymarket's hosts refuse connections from Hungary, so this runs
 // on GitHub Actions in the PUBLIC repo GRider07/statnet-odds (.github/workflows/polymarket-nba-lines-history.yml, a copy).
 // prices-history is the traded/mid price, not bid/ask: the spread between them comes from the hourly nba-lines reads.
 // Writes <out>: [{ slug, start, type, o: outcome 0, line, r: 1 if outcome 0 won / 0 / null, h: [[t, p of outcome 0], ...] }] gzip'd.
@@ -45,12 +45,14 @@ async function main() {
   const worker = async () => {
     for (let m; (m = mkts[i++]);) {
       try {
-        const j = await get(`https://clob.polymarket.com/prices-history?market=${m.tok}&startTs=${m.start - HOURS * 3600}&endTs=${m.start}&fidelity=60`);
+        // the CLOB's /prices-history answers 410 Gone since 12-11; its replacement is the data host's v2 route (30-min buckets: a grain the docs recommend, kept >= 90 days)
+        const j = await get(`https://data-api.polymarket.com/v2/prices-history?token_id=${m.tok}&start=${m.start - HOURS * 3600}&end=${m.start}&bucket_seconds=1800`);
+        if (j.pagination && j.pagination.has_more) throw new Error('more than one page');   // 192 points max per 96 h window, far under the 10000 page
         const { tok, ...rest } = m;
-        out.push({ ...rest, h: (j.history || []).map((x) => [x.t, x.p]) });
+        out.push({ ...rest, h: (j.data || []).map((x) => [x.timestamp, x.price]) });
       } catch (err) { fail++; console.log('fail', m.slug, m.type, m.line, err.message); }
       if (i % 1000 === 0) { console.log(`  ${i}/${mkts.length}, ${fail} failed`); save(out); }   // saved as it goes: a run cut off at the job's time limit keeps what it pulled
-      await sleep(100);
+      await sleep(250);   // 4 workers ~16/s, under the route's 200 per 10 s per address
     }
   };
   await Promise.all([1, 2, 3, 4].map(worker));
