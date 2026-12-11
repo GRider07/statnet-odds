@@ -3,19 +3,21 @@ name: polymarket-nba-lines-history
 on:
   workflow_dispatch:
     inputs:
-      from: { default: '2026-10-01' }
-      to: { default: '2026-12-11' }
+      # date windows, one job each (each job its own runner, so the CLOB's per-address pace applies per window)
+      windows: { default: '[["2026-10-01","2026-10-31"],["2026-11-01","2026-11-10"],["2026-11-11","2026-11-20"],["2026-11-21","2026-11-30"],["2026-12-01","2026-12-10"]]' }
 permissions:
   contents: read
 jobs:
   pull:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 330
+    strategy: { fail-fast: false, matrix: { w: ${{ fromJSON(inputs.windows) }} } }
     steps:
       - uses: actions/checkout@v7
         with: { sparse-checkout: pipeline/polymarket-nba-lines-history.js, sparse-checkout-cone-mode: false }
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
-      - run: node pipeline/polymarket-nba-lines-history.js --from=${{ inputs.from }} --to=${{ inputs.to }} --out=poly-nba-lines.json.gz
+      - run: node pipeline/polymarket-nba-lines-history.js --from=${{ matrix.w[0] }} --to=${{ matrix.w[1] }} --out=poly-nba-lines-${{ matrix.w[0] }}.json.gz
       - uses: actions/upload-artifact@v7
-        with: { name: poly-nba-lines, path: poly-nba-lines.json.gz, retention-days: 14 }
+        if: always()   # also after a failure or the time limit (a timed-out job counts as cancelled): the file holds what was pulled so far
+        with: { name: poly-nba-lines-${{ matrix.w[0] }}, path: poly-nba-lines-${{ matrix.w[0] }}.json.gz, if-no-files-found: ignore, retention-days: 14 }

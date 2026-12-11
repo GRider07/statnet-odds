@@ -38,7 +38,7 @@ async function main() {
     mkts.push({ slug: e.slug, start, type: m.sportsMarketType, o: JSON.parse(m.outcomes)[0], line: Number.isFinite(+m.line) && m.line != null ? +m.line : null, r: result(m), tok: JSON.parse(m.clobTokenIds)[0] });
   }
   console.log(`${evs.length} game events, ${mkts.length} markets (${mkts.filter((m) => m.type === 'spreads').length} spread lines)`);
-  const out = [];
+  const out = [], save = (o) => fs.writeFileSync(OUT, zlib.gzipSync(JSON.stringify(o)));
   let i = 0, fail = 0;
   const worker = async () => {
     for (let m; (m = mkts[i++]);) {
@@ -47,12 +47,12 @@ async function main() {
         const { tok, ...rest } = m;
         out.push({ ...rest, h: (j.history || []).map((x) => [x.t, x.p]) });
       } catch (err) { fail++; console.log('fail', m.slug, m.type, m.line, err.message); }
-      if (i % 1000 === 0) console.log(`  ${i}/${mkts.length}, ${fail} failed`);
+      if (i % 1000 === 0) { console.log(`  ${i}/${mkts.length}, ${fail} failed`); save(out); }   // saved as it goes: a run cut off at the job's time limit keeps what it pulled
       await sleep(100);
     }
   };
   await Promise.all([1, 2, 3, 4].map(worker));
-  fs.writeFileSync(OUT, zlib.gzipSync(JSON.stringify(out)));
+  save(out);
   const pts = out.reduce((a, g) => a + g.h.length, 0), withH = out.filter((g) => g.h.length).length;
   console.log(`${out.length} markets, ${withH} with a price path, ${pts} price points, ${fail} failed -> ${OUT}`);
   if (!mkts.length || out.length < mkts.length * 0.8 || withH < out.length * 0.3) throw new Error('too few markets or price paths: check the API');
