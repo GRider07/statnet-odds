@@ -15,8 +15,10 @@ const TYPES = new Set(['moneyline', 'spreads', 'totals']);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function get(url) {
   for (let k = 1; ; k++) {
-    try { const r = await fetch(url); if (r.status === 200) return await r.json(); throw new Error('HTTP ' + r.status); }
-    catch (e) { if (k >= 6) throw new Error(url + ': ' + e.message); await sleep(1000 * 2 ** k); }
+    let r;
+    try { r = await fetch(url); if (r.status === 200) return await r.json(); throw new Error('HTTP ' + r.status); }
+    // a 4xx (410 Gone: the preseason's expired markets) is final: retrying it cost ~1 min a market and ate the first 2 h run (12-11)
+    catch (e) { if (k >= 6 || (r && r.status >= 400 && r.status < 500 && r.status !== 429)) throw new Error(url + ': ' + e.message); await sleep(1000 * 2 ** k); }
   }
 }
 
