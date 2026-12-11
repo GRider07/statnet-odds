@@ -11,7 +11,10 @@ jobs:
   pull:
     runs-on: ubuntu-latest
     timeout-minutes: 330
-    strategy: { fail-fast: false, matrix: { w: ${{ fromJSON(inputs.windows) }} } }
+    strategy:
+      fail-fast: false
+      matrix:
+        w: ${{ fromJSON(inputs.windows) }}
     steps:
       - uses: actions/checkout@v7
         with: { sparse-checkout: pipeline/polymarket-nba-lines-history.js, sparse-checkout-cone-mode: false }
@@ -20,4 +23,8 @@ jobs:
       - run: node pipeline/polymarket-nba-lines-history.js --from=${{ matrix.w[0] }} --to=${{ matrix.w[1] }} --out=poly-nba-lines-${{ matrix.w[0] }}.json.gz
       - uses: actions/upload-artifact@v7
         if: always()   # also after a failure or the time limit (a timed-out job counts as cancelled): the file holds what was pulled so far
-        with: { name: poly-nba-lines-${{ matrix.w[0] }}, path: poly-nba-lines-${{ matrix.w[0] }}.json.gz, if-no-files-found: ignore, retention-days: 14 }
+        with:
+          name: poly-nba-lines-${{ matrix.w[0] }}
+          path: poly-nba-lines-${{ matrix.w[0] }}.json.gz
+          if-no-files-found: ignore
+          retention-days: 14
