@@ -1,0 +1,25 @@
+name: squads-watch
+# Squad lists of three European leagues from the leagues' own public pages, once a night: R2 odds/wide/squads/ only.
+# Started by a Cloudflare Worker (workflow_dispatch). The log shows counts only.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: squads-watch
+  cancel-in-progress: false
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: npm ci --prefix pipeline --no-audit --no-fund
+        env: { PUPPETEER_SKIP_DOWNLOAD: 'true' }
+      - run: node pipeline/squads-read.js --r2

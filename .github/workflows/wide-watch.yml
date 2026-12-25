@@ -1,0 +1,32 @@
+name: wide-watch
+# vegas.hu prices for every league we follow, hourly, recorded for later comparison: R2 odds/wide/ only. Read only, nothing is bet.
+# Started by a Cloudflare Worker (workflow_dispatch). After a refusal nobody reads until a person removes odds/wide/blocked.json.
+on:
+  workflow_dispatch:
+    inputs:
+      backfill: { description: 'once, before the first read: the four live leagues from the saved reads', type: boolean, default: false }
+permissions:
+  contents: read
+  actions: read   # soft-fail.js looks up the previous run
+concurrency:
+  group: wide-watch
+  cancel-in-progress: false
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      CHROME_PATH: /usr/bin/google-chrome
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: npm ci --prefix pipeline --no-audit --no-fund
+        env: { PUPPETEER_SKIP_DOWNLOAD: 'true' }
+      - run: node pipeline/vegas-wide-read.js --backfill
+        if: ${{ inputs.backfill }}
+      - run: node pipeline/soft-fail.js odds/wide/status.json -- node pipeline/vegas-wide-read.js --r2
