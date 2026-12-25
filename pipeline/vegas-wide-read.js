@@ -10,7 +10,8 @@
 //   vegas/games.json.gz             one record a game: first sight, the read before it, every change, last sight; can be made again from the reads
 //   vegas/done-<YYYY-MM>.json.gz    the same records two days after tip-off
 //   status.json                     rewritten by every good read, also with 0 games; other competitions on the menu listed in it
-//   blocked.json                    written at a refusal; while it exists nobody reads (the Worker looks too). Only a person removes it
+// The page itself answers 403 to GitHub's machines while the feed answers: read on like the live readers do (owner 2026-12-25), the page's answer is noted.
+//   blocked.json                    written when the FEED refuses; while it exists nobody reads (the Worker looks too). Only a person removes it
 'use strict';
 const fs = require('fs'), path = require('path'), zlib = require('zlib'), os = require('os'), assert = require('assert');
 const { rows, ladder } = require('./vegas-nba-read.js');
@@ -71,9 +72,8 @@ async function read() {
   try {
     const page = await browser.newPage(), get = (u) => page.evaluate(async (x) => { const r = await fetch(x); return { status: r.status, body: r.status === 200 ? await r.text() : '' }; }, u);
     const p = await page.goto('https://vegas.hu/sports', { waitUntil: 'networkidle2', timeout: 60000 });
-    if (p && p.status() >= 400) throw refuse('page', p.status());
     const r = await get(LIST); if (r.status !== 200) throw refuse('list', r.status);
-    const at = new Date().toISOString(), snap = { at, ...snapshot(JSON.parse(r.body)) }, now = Date.parse(at);
+    const at = new Date().toISOString(), snap = { at, page: p ? p.status() : null, ...snapshot(JSON.parse(r.body)) }, now = Date.parse(at);
     const near = Object.values(snap.leagues).flat().map((x) => [Date.parse(snap.starts[x[6]]), x]).filter(([t]) => t > now && t - now < LADDER_H * 36e5).sort((a, b) => a[0] - b[0]).slice(0, LADDERS);
     snap.ladders = 0;
     for (const [, x] of near) {
@@ -109,7 +109,7 @@ async function save(S, snap) {
   for (const [mon, gs] of Object.entries(done)) { const k = `${BASE}vegas/done-${mon}.json.gz`; await S.put(k, { ...((await S.get(k)) || {}), ...gs }); for (const id in gs) delete st.games[id]; }   // the month's file first, then the open list
   await S.put(gk, st);
   const leagues = Object.fromEntries(Object.entries(snap.leagues).map(([c, l]) => [c, l.length]));
-  await S.put(`${BASE}status.json`, { at: snap.at, games: Object.values(leagues).reduce((a, b) => a + b, 0), leagues, ladders: snap.ladders, stopped: snap.stopped || null, menu });
+  await S.put(`${BASE}status.json`, { at: snap.at, games: Object.values(leagues).reduce((a, b) => a + b, 0), leagues, ladders: snap.ladders, stopped: snap.stopped || null, page: snap.page, menu });
 }
 
 async function backfill(S) {
@@ -153,5 +153,5 @@ if (require.main === module) (async () => {
   let snap; try { snap = await read(); } catch (e) { if (S && e.refused) { await S.put(`${BASE}blocked.json`, { at: new Date().toISOString(), ...e.refused }); } throw e; }
   if (S) { await save(S, snap); if (REFUSED.has(snap.stopped)) await S.put(`${BASE}blocked.json`, { at: snap.at, where: 'detail', status: snap.stopped }); }
   else { const f = path.join(__dirname, '..', 'pipeline-cache', 'vegas-wide'); fs.mkdirSync(f, { recursive: true }); fs.writeFileSync(path.join(f, snap.at.replace(/[:.]/g, '-') + '.json'), JSON.stringify(snap)); }
-  console.log(`${snap.at}: ${Object.entries(snap.leagues).map(([c, l]) => `${c} ${l.length}`).join(', ') || 'no game'} | ladders ${snap.ladders}${snap.stopped != null ? `, stopped at HTTP ${snap.stopped}` : ''}`);
+  console.log(`${snap.at}: ${Object.entries(snap.leagues).map(([c, l]) => `${c} ${l.length}`).join(', ') || 'no game'} | page HTTP ${snap.page} | ladders ${snap.ladders}${snap.stopped != null ? `, stopped at HTTP ${snap.stopped}` : ''}`);
 })().catch((e) => { console.error('FAILED: ' + e.message); process.exit(1); });
