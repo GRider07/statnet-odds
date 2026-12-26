@@ -36,6 +36,26 @@ async function read() {
   } finally { await browser.close(); }
 }
 
+// 0 games in all four leagues: a break, or a changed feed? Games the last good read of either book listed for later (over an hour from
+// now) cannot have been played, so with 2 or more of them the read is broken (owner 2026-12-26). Used by tippmix-intl-read.mjs too.
+const due = (snap, now) => Object.values((snap || {}).leagues || {}).flat().filter((g) => {
+  const s = Array.isArray(g) ? g[0] : g.start, y = +snap.at.slice(0, 4) + (Array.isArray(g) && s.slice(0, 2) < snap.at.slice(5, 7) ? 1 : 0);   // Vegas rows: "01-03T17:00", UTC
+  return Date.parse(Array.isArray(g) ? `${y}-${s}:00Z` : s) > now + 36e5;
+}).length;
+async function brokenIfDue() {
+  const R2 = require('./r2-put.js'), f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'due-')), 'x.gz');
+  for (const book of ['vegas', 'tippmix']) {
+    const r = await R2.getObject('statnet-games', `odds/${book}/intl-latest.json.gz`, f);
+    if (!r.ok) throw new Error(`0 games in all four leagues, and ${book}'s last read could not be checked: ${r.msg}`);
+    const b = fs.readFileSync(f), snap = JSON.parse((b[0] === 0x1f && b[1] === 0x8b ? zlib.gunzipSync(b) : b).toString()), n = due(snap, Date.now());
+    if (n >= 2) throw new Error(`0 games in all four leagues, but ${book} listed ${n} games still to come (read ${snap.at}): the feed changed`);
+  }
+}
+{ // self-check
+  const at = '2026-12-31T20:00:00Z', now = Date.parse(at), v = (s) => ({ at, leagues: { ACB: [[s, 'A', 'B']] } }), t = (s) => ({ at, leagues: { ACB: [], GEOB: [{ start: s }] } });
+  require('assert').deepStrictEqual([v('01-03T17:00'), v('12-31T18:00'), v('12-31T20:30'), v('12-31T22:00'), t('2027-01-02T17:00:00Z'), t('2026-12-30T17:00:00Z'), null].map((s) => due(s, now)), [1, 0, 0, 1, 1, 0, 0]);
+}
+
 async function toR2(snap, base = 'odds/vegas/intl') {   // also used by tippmix-intl-read.mjs (base odds/tippmix/intl)
   const R2 = require('./r2-put.js'), tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vegas-')), day = snap.at.slice(0, 10);
   const put = async (key, obj) => { const f = path.join(tmp, 'x.gz'); fs.writeFileSync(f, zlib.gzipSync(JSON.stringify(obj))); const r = await R2.putObject('statnet-games', key, f); if (!r.ok) throw new Error(`R2 put ${key} failed: ${r.msg}`); };
@@ -49,15 +69,14 @@ async function toR2(snap, base = 'odds/vegas/intl') {   // also used by tippmix-
   console.log(`R2: ${base}/${day}.json.gz now holds ${hist.reads.length} reads`);
 }
 
-module.exports = { toR2 };
+module.exports = { toR2, brokenIfDue, due };
 
 if (require.main === module) (async () => {
   const { out: leagues, live } = await read(), at = new Date().toISOString();
   const total = Object.values(leagues).reduce((s, l) => s + l.length, 0);
   console.log(Object.entries(leagues).map(([c, l]) => `${c} ${l.length}`).join(', '));
-  // shortcut: 0 games everywhere is read as a break (FIBA windows pause all four leagues), so no failure mail every hour; a changed feed shape
-  // then looks the same, and nothing is written, so R2 keeps the last real read. Upgrade: fail when the schedule says a game is due.
-  if (!total) { console.log('::warning::0 games parsed in all four leagues (a league break, or the feed shape changed): nothing written'); return; }
+  // 0 games everywhere: nothing is written, so R2 keeps the last real read. With no game due it is a break (FIBA windows pause all four leagues)
+  if (!total) { if (process.argv.includes('--r2')) await brokenIfDue(); console.log('::warning::0 games in all four leagues and none due: a league break, nothing written'); return; }
   const snap = { at, leagues, live };
   fs.mkdirSync(OUT, { recursive: true });
   fs.writeFileSync(path.join(OUT, at.replace(/[:.]/g, '-') + '.json'), JSON.stringify(snap));
