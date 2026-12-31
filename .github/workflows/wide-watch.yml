@@ -1,5 +1,5 @@
 name: wide-watch
-# vegas.hu prices for every league we follow, hourly, recorded for later comparison: R2 odds/wide/ only. Read only, nothing is bet.
+# vegas.hu and Tippmix Pro prices for every league we follow, hourly, recorded for later comparison: R2 odds/wide/ only. Read only, nothing is bet.
 # Started by a Cloudflare Worker (workflow_dispatch). After a refusal nobody reads until a person removes odds/wide/blocked.json.
 on:
   workflow_dispatch:
@@ -14,7 +14,7 @@ concurrency:
 jobs:
   read:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 15
     env:
       R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -30,3 +30,5 @@ jobs:
       - run: node pipeline/vegas-wide-read.js --backfill
         if: ${{ inputs.backfill }}
       - run: node pipeline/soft-fail.js odds/wide/status.json -- node pipeline/vegas-wide-read.js --r2
+      - run: node pipeline/soft-fail.js odds/wide/tippmix/status.json -- node pipeline/tippmix-wide-read.mjs --r2   # after Vegas, also when Vegas failed
+        if: ${{ !cancelled() }}

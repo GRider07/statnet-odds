@@ -34,7 +34,7 @@ const patient = (dump) => async (topic) => {
 };
 
 // shortcut: a copy of tippmix-nba-read.mjs's session (that file runs on import); move both to one module if a third reader appears
-const session = () => new Promise((resolve, reject) => {
+export const session = () => new Promise((resolve, reject) => {
   const ws = new WebSocket(`wss://${HOST}/v2`, { protocols: ['wamp.2.json'], headers: { Origin: ORIGIN, 'User-Agent': UA } });
   const pending = new Map();
   let req = 0;

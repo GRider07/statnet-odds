@@ -16,13 +16,13 @@
 const fs = require('fs'), path = require('path'), zlib = require('zlib'), os = require('os'), assert = require('assert');
 const { rows, ladder } = require('./vegas-nba-read.js');
 const CHROME = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : '/usr/bin/google-chrome');
-// LEBL, ITA2, ABAL: recorded, never compared. No id known for KZS, MKSL, SUI, KKI (see status.json menu)
+// LEBL, ITA2, ABAL: recorded, never compared. No id known for KZS, MKSL, SUI, KKI, HUN, WHUN: `seen` in status.json keeps every other competition ever listed
 const CHAMPS = { ACB: 3009, GEOB: 4480, DBBF: 3017, CBFFE: 3068, ITA1: 8053, BNXT: 33680, FIN: 3005, OEBL: 3008, FPDB: 3073, ISR: 2987, KOK: 3550, ABAL: 7197, KLS: 3048, TBL: 3127, BSL: 3014,
   PLK: 2985, LEBL: 2994, FRB: 3410, GBL: 2982, BBL: 3004, FRA1: 3007, FRA2: 3698, SBBF: 3097, LKL: 2978, HKS: 3534, SLB: 49867, ITA2: 3000, CZE2: 3348, PL1L: 3408, FUBB: 3320 };
 const CODE = new Map(Object.entries(CHAMPS).map(([c, id]) => [id, c]));
 const API = 'https://hu-sb2frontend-altenar2.biahosted.com/api/widget/', Q = 'culture=hu-HU&timezoneOffset=-60&integration=vegashu2&deviceType=1&numFormat=hu-HU&countryCode=HU';
 const LIST = `${API}GetEvents?${Q}&eventCount=0&sportId=67&champIds=0`, DETAIL = `${API}GetEventDetails?${Q}&eventId=`;
-const REFUSED = new Set([401, 403, 429, 451]), LADDERS = 15, GAP = 1500, LADDER_H = 36, BASE = 'odds/wide/', DAY = 864e5;
+const REFUSED = new Set([401, 403, 429, 451]), LADDERS = 45, GAP = 1500, LADDER_H = 36, BASE = 'odds/wide/', DAY = 864e5;
 
 // pure: feed JSON -> { leagues: { code: rows }, starts: { event id: full tip-off time }, menu: [[champ id, name, games]] of everything else }
 function snapshot(j) {
@@ -109,7 +109,8 @@ async function save(S, snap) {
   for (const [mon, gs] of Object.entries(done)) { const k = `${BASE}vegas/done-${mon}.json.gz`; await S.put(k, { ...((await S.get(k)) || {}), ...gs }); for (const id in gs) delete st.games[id]; }   // the month's file first, then the open list
   await S.put(gk, st);
   const leagues = Object.fromEntries(Object.entries(snap.leagues).map(([c, l]) => [c, l.length]));
-  await S.put(`${BASE}status.json`, { at: snap.at, games: Object.values(leagues).reduce((a, b) => a + b, 0), leagues, ladders: snap.ladders, stopped: snap.stopped || null, page: snap.page, menu });
+  await S.put(`${BASE}status.json`, { at: snap.at, games: Object.values(leagues).reduce((a, b) => a + b, 0), leagues, ladders: snap.ladders, stopped: snap.stopped || null, page: snap.page, menu,
+    seen: { ...((await S.get(`${BASE}status.json`)) || {}).seen, ...Object.fromEntries(menu.map(([id, name]) => [id, name])) } });
 }
 
 async function backfill(S) {
