@@ -1,0 +1,24 @@
+name: vegas-now
+# vegas.hu's prices of this moment, on command: the refresh button of the owner's page, started through a Cloudflare Worker (workflow_dispatch).
+# Writes R2 odds/wide/vegas/now.json.gz only. Read only, nothing is bet. Like wide-watch.yml, nothing is read while odds/wide/blocked.json exists.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vegas-now
+  cancel-in-progress: false
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      CHROME_PATH: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm ci --prefix pipeline --no-audit --no-fund   # the machine's own Node: installing another costs 3 s
+        env: { PUPPETEER_SKIP_DOWNLOAD: 'true' }
+      - run: node pipeline/vegas-wide-read.js --now

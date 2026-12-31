@@ -3,6 +3,7 @@
 // Read like vegas-intl-read.js (headless Chrome opens vegas.hu, the page itself calls the feed; nothing disguised): one list call for all
 // basketball, then the handicap ladders of the nearest games.
 //   node pipeline/vegas-wide-read.js [--r2]     without --r2 the snapshot goes to pipeline-cache/ only
+//   node pipeline/vegas-wide-read.js --now      BetHub's EU button (vegas-now.yml): the prices of this moment to vegas/now.json.gz only, nothing recorded
 //   node pipeline/vegas-wide-read.js --backfill once, before the first --r2 read: the four live leagues from the saved reads since 2026-11-07
 //   node pipeline/vegas-wide-read.js --self-test
 // R2, only under odds/wide/ (never intl-latest: a change there starts a scoring run):
@@ -66,18 +67,20 @@ function oldRead(s, ids) {
   return { at: s.at, leagues, starts, covers: FOUR };
 }
 
-async function read() {
+// quick = somebody is waiting: no wait for the page's pictures, shorter gaps, no ladders of the leagues nobody compares
+const UNCOMPARED = new Set(['LEBL', 'ITA2', 'ABAL', 'CZE2']);
+async function read(quick = false) {
   const browser = await require('puppeteer-core').launch({ executablePath: CHROME, headless: true, timeout: 90000, args: process.platform === 'linux' ? ['--no-sandbox'] : [] });
   const refuse = (where, status) => Object.assign(new Error(`${where}: HTTP ${status}`), REFUSED.has(status) ? { refused: { where, status } } : {});
   try {
     const page = await browser.newPage(), get = (u) => page.evaluate(async (x) => { const r = await fetch(x); return { status: r.status, body: r.status === 200 ? await r.text() : '' }; }, u);
-    const p = await page.goto('https://vegas.hu/sports', { waitUntil: 'networkidle2', timeout: 60000 });
+    const p = await page.goto('https://vegas.hu/sports', { waitUntil: quick ? 'domcontentloaded' : 'networkidle2', timeout: 60000 });
     const r = await get(LIST); if (r.status !== 200) throw refuse('list', r.status);
     const at = new Date().toISOString(), snap = { at, page: p ? p.status() : null, ...snapshot(JSON.parse(r.body)) }, now = Date.parse(at);
-    const near = Object.values(snap.leagues).flat().map((x) => [Date.parse(snap.starts[x[6]]), x]).filter(([t]) => t > now && t - now < LADDER_H * 36e5).sort((a, b) => a[0] - b[0]).slice(0, LADDERS);
+    const near = Object.entries(snap.leagues).filter(([c]) => !quick || !UNCOMPARED.has(c)).flatMap(([, l]) => l).map((x) => [Date.parse(snap.starts[x[6]]), x]).filter(([t]) => t > now && t - now < LADDER_H * 36e5).sort((a, b) => a[0] - b[0]).slice(0, LADDERS);
     snap.ladders = 0;
     for (const [, x] of near) {
-      await new Promise((ok) => setTimeout(ok, GAP));
+      await new Promise((ok) => setTimeout(ok, quick ? 250 : GAP));
       const d = await get(DETAIL + x[6]).catch(() => ({ status: 0 }));
       if (d.status !== 200) { snap.stopped = d.status; break; }   // the list read is kept, no further call
       x[5] = ladder(JSON.parse(d.body)); snap.ladders++;
@@ -149,10 +152,10 @@ module.exports = { snapshot, fold, foldOld, read, store, REFUSED };
 if (require.main === module) (async () => {
   if (process.argv.includes('--self-test')) return selfTest();
   if (process.argv.includes('--backfill')) return backfill(store());
-  const S = process.argv.includes('--r2') ? store() : null;
+  const quick = process.argv.includes('--now'), S = quick || process.argv.includes('--r2') ? store() : null;
   if (S && await S.get(`${BASE}blocked.json`)) { console.log('::warning::odds/wide/blocked.json exists: Vegas refused an earlier read, nothing is read until a person removes it'); return; }
-  let snap; try { snap = await read(); } catch (e) { if (S && e.refused) { await S.put(`${BASE}blocked.json`, { at: new Date().toISOString(), ...e.refused }); } throw e; }
-  if (S) { await save(S, snap); if (REFUSED.has(snap.stopped)) await S.put(`${BASE}blocked.json`, { at: snap.at, where: 'detail', status: snap.stopped }); }
+  let snap; try { snap = await read(quick); } catch (e) { if (S && e.refused) { await S.put(`${BASE}blocked.json`, { at: new Date().toISOString(), ...e.refused }); } throw e; }
+  if (S) { if (quick) await S.put(`${BASE}vegas/now.json.gz`, snap); else await save(S, snap); if (REFUSED.has(snap.stopped)) await S.put(`${BASE}blocked.json`, { at: snap.at, where: 'detail', status: snap.stopped }); }
   else { const f = path.join(__dirname, '..', 'pipeline-cache', 'vegas-wide'); fs.mkdirSync(f, { recursive: true }); fs.writeFileSync(path.join(f, snap.at.replace(/[:.]/g, '-') + '.json'), JSON.stringify(snap)); }
   console.log(`${snap.at}: ${Object.entries(snap.leagues).map(([c, l]) => `${c} ${l.length}`).join(', ') || 'no game'} | page HTTP ${snap.page} | ladders ${snap.ladders}${snap.stopped != null ? `, stopped at HTTP ${snap.stopped}` : ''}`);
 })().catch((e) => { console.error('FAILED: ' + e.message); process.exit(1); });
