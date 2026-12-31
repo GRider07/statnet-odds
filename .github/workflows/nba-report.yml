@@ -1,0 +1,26 @@
+name: nba-report
+# Which games the newest official NBA injury report lists, into R2 odds/nba/report-games.json. Read only. Started by a Cloudflare
+# Worker (workflow_dispatch) every 10 minutes while a listed game is not on the report yet, every 25 minutes otherwise.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nba-report
+  cancel-in-progress: true   # a newer read replaces a stuck one
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: npm ci --prefix pipeline --no-audit --no-fund
+        env: { PUPPETEER_SKIP_DOWNLOAD: 'true' }
+      - run: sudo apt-get install -y -qq poppler-utils >/dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq poppler-utils >/dev/null; }
+      - run: node pipeline/nba-report-games.js --r2
