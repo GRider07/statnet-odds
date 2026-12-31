@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // vegas-wide-read.js — a recorder: vegas.hu's basketball prices for every league we follow, hourly, day and night. No bet reads its files.
-// Read like vegas-intl-read.js (headless Chrome opens vegas.hu, the page itself calls the feed; nothing disguised): one list call for all
-// basketball, then the handicap ladders of the nearest games.
+// Read like vegas-intl-read.js (headless Chrome opens vegas.hu, the page itself calls the feed; nothing disguised): our leagues' list and
+// the list of all basketball (what else is on the menu), then the handicap ladders of the nearest games.
 //   node pipeline/vegas-wide-read.js [--r2]     without --r2 the snapshot goes to pipeline-cache/ only
 //   node pipeline/vegas-wide-read.js --now      BetHub's EU button (vegas-now.yml): the prices of this moment to vegas/now.json.gz only, nothing recorded
 //   node pipeline/vegas-wide-read.js --backfill once, before the first --r2 read: the four live leagues from the saved reads since 2026-11-07
@@ -22,7 +22,8 @@ const CHAMPS = { ACB: 3009, GEOB: 4480, DBBF: 3017, CBFFE: 3068, ITA1: 8053, BNX
   PLK: 2985, LEBL: 2994, FRB: 3410, GBL: 2982, BBL: 3004, FRA1: 3007, FRA2: 3698, SBBF: 3097, LKL: 2978, HKS: 3534, SLB: 49867, ITA2: 3000, CZE2: 3348, PL1L: 3408, FUBB: 3320 };
 const CODE = new Map(Object.entries(CHAMPS).map(([c, id]) => [id, c]));
 const API = 'https://hu-sb2frontend-altenar2.biahosted.com/api/widget/', Q = 'culture=hu-HU&timezoneOffset=-60&integration=vegashu2&deviceType=1&numFormat=hu-HU&countryCode=HU';
-const LIST = `${API}GetEvents?${Q}&eventCount=0&sportId=67&champIds=0`, DETAIL = `${API}GetEventDetails?${Q}&eventId=`;
+// the leagues by name: Vegas's list of all basketball leaves games out (4 of our 29 on 31 December 2026)
+const OURS = `${API}GetEvents?${Q}&eventCount=0&sportId=0&champIds=${Object.values(CHAMPS).join()}`, ALL = `${API}GetEvents?${Q}&eventCount=0&sportId=67&champIds=0`, DETAIL = `${API}GetEventDetails?${Q}&eventId=`;
 const REFUSED = new Set([401, 403, 429, 451]), LADDERS = 45, GAP = 1500, LADDER_H = 36, BASE = 'odds/wide/', DAY = 864e5;
 
 // pure: feed JSON -> { leagues: { code: rows }, starts: { event id: full tip-off time }, menu: [[champ id, name, games]] of everything else }
@@ -75,8 +76,9 @@ async function read(quick = false) {
   try {
     const page = await browser.newPage(), get = (u) => page.evaluate(async (x) => { const r = await fetch(x); return { status: r.status, body: r.status === 200 ? await r.text() : '' }; }, u);
     const p = await page.goto('https://vegas.hu/sports', { waitUntil: quick ? 'domcontentloaded' : 'networkidle2', timeout: 60000 });
-    const r = await get(LIST); if (r.status !== 200) throw refuse('list', r.status);
-    const at = new Date().toISOString(), snap = { at, page: p ? p.status() : null, ...snapshot(JSON.parse(r.body)) }, now = Date.parse(at);
+    const r = await get(OURS); if (r.status !== 200) throw refuse('list', r.status);
+    const at = new Date().toISOString(), all = quick ? null : await get(ALL); if (all && all.status !== 200) throw refuse('list of all', all.status);
+    const snap = { at, page: p ? p.status() : null, ...snapshot(JSON.parse(r.body)), menu: all ? snapshot(JSON.parse(all.body)).menu : [] }, now = Date.parse(at);
     const near = Object.entries(snap.leagues).filter(([c]) => !quick || !UNCOMPARED.has(c)).flatMap(([, l]) => l).map((x) => [Date.parse(snap.starts[x[6]]), x]).filter(([t]) => t > now && t - now < LADDER_H * 36e5).sort((a, b) => a[0] - b[0]).slice(0, LADDERS);
     snap.ladders = 0;
     for (const [, x] of near) {
