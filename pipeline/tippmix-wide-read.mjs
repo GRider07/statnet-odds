@@ -13,7 +13,7 @@ import { session } from './tippmix-intl-read.mjs';
 
 const GAP_MS = 1500, MAX_PAGES = 150, MAX_MISSED = 5, TOP = '/sports/2901/hu/';
 // the countries (or cross-border leagues) of the leagues we follow, as Pro words them; second divisions included, no cups, no women. Not Hungary: the odds Worker reads its games every minute
-const OURS = /spanyol|cseh|\bdán|georgi|grúz|német|bnxt|török|finn|portug|franci|román|uruguay|görög|horvát|izrael|olasz|izland|szerb|cipr|szlovén|litv|maced|osztrák|ausztria|lengyel|svéd|brit|\bangol(?!a)|anglia|svájc/i;
+const OURS = /spanyol|cseh|\bdán|georgi|grúz|német|bnxt|török|finn|portug|franci|román|uruguay|görög|horvát|izrael|olasz|izland|szerb|cipr|szlovén|litv|maced|osztrák|ausztria|lengyel|svéd|brit|\bangol(?!a)|anglia|svájc|szlovák|koszov|brazil|argent|bosny|albán|ukrán|norvég|észt/i;
 const wanted = (t) => {
   const n = `${t.name || ''} ${t.templateName || ''}`;
   return OURS.test(`${t.venueName || ''} ${t.templateName || ''} `) && !/n[őo]i|women|kupa|cup|NCAA/i.test(n);
