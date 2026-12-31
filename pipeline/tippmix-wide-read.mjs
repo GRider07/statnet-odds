@@ -12,11 +12,10 @@ import { readProMarkets, readProLive } from '../odds-watcher/src/pro.js';
 import { session } from './tippmix-intl-read.mjs';
 
 const GAP_MS = 1500, MAX_PAGES = 150, MAX_MISSED = 5, TOP = '/sports/2901/hu/';
-// the countries (or cross-border leagues) of the leagues we follow, as Pro words them; second divisions included, no cups, no women but Hungary's
+// the countries (or cross-border leagues) of the leagues we follow, as Pro words them; second divisions included, no cups, no women. Not Hungary: the odds Worker reads its games every minute
 const OURS = /spanyol|cseh|\bdán|georgi|grúz|német|bnxt|török|finn|portug|franci|román|uruguay|görög|horvát|izrael|olasz|izland|szerb|cipr|szlovén|litv|maced|osztrák|ausztria|lengyel|svéd|brit|\bangol(?!a)|anglia|svájc/i;
 const wanted = (t) => {
   const n = `${t.name || ''} ${t.templateName || ''}`;
-  if (/^magyar/i.test(t.venueName || '')) return /\bNB I\b(?!\s*\/?\s*B)/.test(n) && !/kupa|cup/i.test(n);
   return OURS.test(`${t.venueName || ''} ${t.templateName || ''} `) && !/n[őo]i|women|kupa|cup|NCAA/i.test(n);
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -53,7 +52,7 @@ async function selfTest() {
     'tournament-aggregator-groups-overview/1/default-event-info/BOTH/570': [M('late', '1', 20), M('soon', '1', 10), M('now', '2', 1), M('over', '3', 0)], 'late/match-odds/market-group/Nepszeru': ml('late', 1.5, 2.5) };
   const open = async () => ({ close() {}, dump: async (t) => { const k = t.replace(TOP, ''); calls.push(k); if (k.startsWith('soon/')) throw new Error('timeout ' + t); return answers[k] || []; } });
   const r = await readWide(open, 0);
-  assert.deepStrictEqual(r.tours.map((t) => [t.name, t.games.length]), [['Lengyel bajnokság', 3], ['NB I, női', 0], ['BNXT Liga', 0]]);
+  assert.deepStrictEqual(r.tours.map((t) => [t.name, t.games.length]), [['Lengyel bajnokság', 3], ['BNXT Liga', 0]]);
   assert.deepStrictEqual(calls.slice(-2).map((c) => c.split('/')[0]), ['soon', 'late']);   // nearest first, a live game's page is not asked
   assert.deepStrictEqual([r.pages, r.missed, r.tours[0].games[0].ml, r.tours[0].games[1].ml, r.tours[0].games[2].live], [1, 1, [1.5, 2.5], null, true]);
   await assert.rejects(readWide(async () => ({ close() {}, dump: async () => [] }), 0), /shape/);
