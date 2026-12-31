@@ -1,0 +1,23 @@
+name: vegas-list
+# vegas.hu's list of our leagues, every 10 minutes from 11:00 to 22:00 in Hungary, so that a first price is known within minutes: R2 odds/wide/vegas/games.json.gz only. Read only, nothing is bet.
+# Started by a Cloudflare Worker (workflow_dispatch). In wide-watch's group: the two write the same file, never at once. After a refusal nobody reads until a person removes odds/wide/blocked.json.
+on: { workflow_dispatch: {} }
+permissions: { contents: read }
+concurrency: { group: wide-watch, cancel-in-progress: false }
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      CHROME_PATH: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: npm ci --prefix pipeline --no-audit --no-fund
+        env: { PUPPETEER_SKIP_DOWNLOAD: 'true' }
+      - run: node pipeline/vegas-wide-read.js --list
+        continue-on-error: true   # one missed list costs ten minutes; a lasting fault is reported by the hourly reading of the same site
