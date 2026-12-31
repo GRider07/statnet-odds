@@ -17,7 +17,7 @@ if (require.main === module) (async () => {
   const o = { at: new Date(now).toISOString(), date, name: rep.name, games: gamesOf(rep.rows) };
   console.log(`report ${date} ${rep.name}: ${o.games.length} games: ${o.games.join(', ')}`);
   if (!process.argv.includes('--r2')) return;
-  const f = path.join(dir, 'x.json'); fs.writeFileSync(f, JSON.stringify(o));
+  const f = path.join(dir, 'x.json'); fs.writeFileSync(f, require('zlib').gzipSync(JSON.stringify(o)));
   const r = await require('./r2-put.js').putObject('statnet-games', 'odds/nba/report-games.json', f);
   if (!r.ok) throw new Error('R2 put: ' + r.msg);
 })().catch((e) => console.log(`::warning::${e.message}; the old file stays`));   // never red: every 10 min it would be an email each; the Worker tells the owner once
