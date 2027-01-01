@@ -5,7 +5,8 @@
 // vegas-intl-read.js runs right before it in the same job: the ladders it has just read are taken over (snap.taken), not asked for again.
 //   node pipeline/vegas-wide-read.js [--r2]     without --r2 the snapshot goes to pipeline-cache/ only
 //   node pipeline/vegas-wide-read.js --now      BetHub's EU button (vegas-now.yml): the prices of this moment to vegas/now.json.gz only, nothing recorded
-//   node pipeline/vegas-wide-read.js --list     vegas-list.yml, every 10 minutes from 11:00 to 22:00 in Hungary: our leagues' list alone (two calls less, no ladders), folded into vegas/games.json.gz,
+//   node pipeline/vegas-wide-read.js --blocked  exit 0 = Vegas refused an earlier read (the NBA step of prices.yml then stays out), 1 = it did not
+//   node pipeline/vegas-wide-read.js --list     every 10 minutes from 09:00 to 22:00 in Hungary: our leagues' list alone (two calls less, no ladders), folded into vegas/games.json.gz,
 //                                               so a first price has its minute. The hourly reads and status.json stay the full reading's
 //   node pipeline/vegas-wide-read.js --self-test
 // R2, only under odds/wide/ (never intl-latest: a change there starts a scoring run):
@@ -101,12 +102,17 @@ function store() {
   };
 }
 
+// games that started over two days ago go to their month's file: first that file, then out of the open list
+async function retire(S, st, book, at) {
+  const done = {}; for (const [id, g] of Object.entries(st.games)) if (Date.parse(g.start) < Date.parse(at) - 2 * DAY) (done[g.start.slice(0, 7)] ||= {})[id] = g;
+  for (const [mon, gs] of Object.entries(done)) { const k = `${BASE}${book}/done-${mon}.json.gz`; await S.put(k, { ...((await S.get(k)) || {}), ...gs }); for (const id in gs) delete st.games[id]; }
+}
+
 async function save(S, snap) {
   const day = `${BASE}vegas/reads/${snap.at.slice(0, 10)}.json.gz`, gk = `${BASE}vegas/games.json.gz`, h = (await S.get(day)) || { date: snap.at.slice(0, 10), reads: [] }, st = (await S.get(gk)) || {};
   const { menu, ...raw } = snap; h.reads.push(raw); await S.put(day, h);
   fold(st, snap);
-  const done = {}; for (const [id, g] of Object.entries(st.games)) if (Date.parse(g.start) < Date.parse(snap.at) - 2 * DAY) (done[g.start.slice(0, 7)] ||= {})[id] = g;
-  for (const [mon, gs] of Object.entries(done)) { const k = `${BASE}vegas/done-${mon}.json.gz`; await S.put(k, { ...((await S.get(k)) || {}), ...gs }); for (const id in gs) delete st.games[id]; }   // the month's file first, then the open list
+  await retire(S, st, 'vegas', snap.at);
   await S.put(gk, st);
   const leagues = Object.fromEntries(Object.entries(snap.leagues).map(([c, l]) => [c, l.length]));
   await S.put(`${BASE}status.json`, { at: snap.at, games: Object.values(leagues).reduce((a, b) => a + b, 0), leagues, ladders: snap.ladders, stopped: snap.stopped || null, page: snap.page, menu,
@@ -132,9 +138,10 @@ async function selfTest() {
   return Promise.all(['odds/vegas/intl-latest.json.gz', 'odds/wide/../vegas/x'].map((k) => assert.rejects(store().put(k, {}), /only/))).then(() => console.log('vegas-wide-read self-test passed'));
 }
 
-module.exports = { snapshot, fold, read, store, REFUSED };
+module.exports = { snapshot, fold, read, store, retire, REFUSED };
 if (require.main === module) (async () => {
   if (process.argv.includes('--self-test')) return selfTest();
+  if (process.argv.includes('--blocked')) { if (!(await store().get(`${BASE}blocked.json`))) process.exit(1); return console.log('::warning::Vegas refused an earlier read: the NBA is not read there either until a person removes odds/wide/blocked.json'); }
   const now = process.argv.includes('--now'), list = process.argv.includes('--list'), quick = now || list, S = quick || process.argv.includes('--r2') ? store() : null;
   if (S && await S.get(`${BASE}blocked.json`)) { console.log('::warning::odds/wide/blocked.json exists: Vegas refused an earlier read, nothing is read until a person removes it'); return; }
   let snap; try { snap = await read(quick, !list, S && !quick ? await S.get('odds/vegas/intl-latest.json.gz') : null); } catch (e) { if (S && e.refused) { await S.put(`${BASE}blocked.json`, { at: new Date().toISOString(), ...e.refused }); } throw e; }

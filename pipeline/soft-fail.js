@@ -29,8 +29,8 @@ async function previousRunStart() {
   const { GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: runId, GH_TOKEN: token } = process.env;
   const api = async (p) => { const r = await fetch(`https://api.github.com/repos/${repo}/${p}`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' } }); if (!r.ok) throw new Error(`GitHub API ${p}: HTTP ${r.status}`); return r.json(); };
   const me = await api(`actions/runs/${runId}`);
-  const { workflow_runs: runs } = await api(`actions/workflows/${me.workflow_id}/runs?per_page=10`);
-  // the same kind of run: wide-watch.yml reads the betting table's leagues only in the daytime and says so in its title
+  const { workflow_runs: runs } = await api(`actions/workflows/${me.workflow_id}/runs?per_page=100`);
+  // the same kind of run: prices.yml says in its title which parts it read
   const prev = runs.filter((r) => r.id !== me.id && r.display_title === me.display_title && Date.parse(r.created_at) < Date.parse(me.created_at) && r.run_started_at)[0];
   return prev ? Date.parse(prev.run_started_at) : null;
 }

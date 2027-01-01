@@ -1,0 +1,56 @@
+name: prices
+run-name: "prices: ${{ inputs.parts }}"
+# THE reader of vegas.hu and Tippmix Pro: every foreign league we follow and the NBA. Read only, nothing is bet.
+# parts = the words of what to read this time:
+#   nba      the NBA at both books into R2 odds/{vegas,tippmix}/nba*
+#   table    the four leagues of the betting table (ACB, GEOB, DBBF, CBFFE) into R2 odds/{vegas,tippmix}/intl*, a program of their own
+#   hourly   every foreign league with every game's own page into R2 odds/wide/ (the four leagues' pages are taken over from the read just made)
+#   list     between two hourly readings: both books' lists and the pages of new games, so that a first price is known within minutes
+# Started by a Cloudflare Worker (workflow_dispatch): "nba hourly" every hour (with "table" 08-22 UTC), every 10 minutes "list" 09:00-22:00 and "nba" 21:00-07:00 in Hungary,
+# also "nba" in the last hour before a tip-off. After Vegas refused, nobody reads it until a person removes odds/wide/blocked.json.
+on:
+  workflow_dispatch:
+    inputs:
+      parts: { description: 'nba table hourly list', type: string, required: true }
+permissions:
+  contents: read
+  actions: read   # soft-fail.js looks up the previous run
+concurrency:
+  group: wide-watch
+  cancel-in-progress: false
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      CHROME_PATH: /usr/bin/google-chrome
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: npm ci --prefix pipeline --no-audit --no-fund
+        env: { PUPPETEER_SKIP_DOWNLOAD: 'true' }
+      # soft-fail.js: one miss is a warning, a second miss in a row of the same book fails the run. Each step runs whatever happened to the others
+      - run: node pipeline/vegas-wide-read.js --blocked || node pipeline/soft-fail.js odds/vegas/nba-latest.json.gz -- node pipeline/vegas-nba-read.js --r2
+        if: ${{ contains(inputs.parts, 'nba') }}
+      - run: node pipeline/soft-fail.js odds/tippmix/nba-latest.json.gz -- node pipeline/tippmix-nba-read.mjs --r2
+        if: ${{ !cancelled() && contains(inputs.parts, 'nba') }}
+      - run: node pipeline/soft-fail.js odds/vegas/intl-latest.json.gz -- node pipeline/vegas-intl-read.js --r2
+        if: ${{ !cancelled() && contains(inputs.parts, 'table') }}
+      - run: node pipeline/soft-fail.js odds/tippmix/intl-latest.json.gz -- node pipeline/tippmix-intl-read.mjs --r2
+        if: ${{ !cancelled() && contains(inputs.parts, 'table') }}
+      - run: node pipeline/soft-fail.js odds/wide/status.json -- node pipeline/vegas-wide-read.js --r2
+        if: ${{ !cancelled() && contains(inputs.parts, 'hourly') }}
+      - run: node pipeline/soft-fail.js odds/wide/tippmix/status.json -- node pipeline/tippmix-wide-read.mjs --r2
+        if: ${{ !cancelled() && contains(inputs.parts, 'hourly') }}
+      # a missed list costs ten minutes; a lasting fault is reported by the hourly reading of the same site
+      - run: node pipeline/vegas-wide-read.js --list
+        if: ${{ !cancelled() && contains(inputs.parts, 'list') }}
+        continue-on-error: true
+      - run: node pipeline/tippmix-wide-read.mjs --list
+        if: ${{ !cancelled() && contains(inputs.parts, 'list') }}
+        continue-on-error: true

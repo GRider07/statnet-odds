@@ -20,6 +20,10 @@ if (require.main === module) (async () => {
   const f = path.join(dir, 'x.json'); fs.writeFileSync(f, require('zlib').gzipSync(JSON.stringify(o)));
   const r = await require('./r2-put.js').putObject('statnet-games', 'odds/nba/report-games.json', f);
   if (!r.ok) throw new Error('R2 put: ' + r.msg);
+  // the whole report once, when a new one is out: odds/nba/injury-latest.json.gz and a file a day (until 2027-01-01 nba-injury-read.js, with every price read)
+  const old = path.join(dir, 'old'), g = await require('./r2-put.js').getObject('statnet-games', 'odds/nba/injury-latest.json.gz', old), b = g.ok && fs.readFileSync(old);
+  const was = b && JSON.parse((b[0] === 0x1f ? require('zlib').gunzipSync(b) : b).toString());
+  if (!was || was.date !== date || (was.rep || {}).name !== rep.name) await require('./vegas-nba-read.js').toR2({ at: o.at, date, rep: { name: rep.name, rows: rep.rows } }, 'odds/nba/injury');
 })().catch((e) => console.log(`::warning::${e.message}; the old file stays`));   // never red: every 10 min it would be an email each; the Worker tells the owner once
 
 module.exports = { gamesOf };
