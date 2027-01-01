@@ -1,5 +1,5 @@
 // nba-first.js: every NBA game's pre-game prices with their minutes, one small record a game, for a page that must know what could be bet when.
-// Made by toR2 (vegas-nba-read.js) after each read of a book -> R2 odds/{vegas,tippmix}/nba-games.json.gz; the day files keep everything, so it can be made again from them.
+// Made by toR2 (vegas-nba-read.js) after each read of a book -> R2 odds/nba/games-{vegas,tippmix}.json (a name the store's own check knows); the day files keep everything, so it can be made again from them.
 //   { read, games: { the book's id: { start, home, away, last, ml: [[at, home, away]], hc: [[at, home line, home, away]], no: { ml, hc } } } }
 //   ml, hc = the first price and every change ([at] alone = it was gone); hc = the line nearest to even, a half line if there is one; no = the last read before the first price (missing = not known: the price was there when we first looked)
 //   node pipeline/nba-first.js     self-check

@@ -63,7 +63,7 @@ async function read() {
 // R2 <prefix>-latest.json.gz = this read, <prefix>/<UTC date>.json.gz = the day's reads (also used by tippmix-nba-read.mjs)
 async function toR2(snap, prefix = 'odds/vegas/nba') {
   const R2 = require('./r2-put.js'), tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'odds-')), day = snap.at.slice(0, 10);
-  const put = async (key, obj) => { const f = path.join(tmp, 'x.gz'); fs.writeFileSync(f, zlib.gzipSync(JSON.stringify(obj))); const r = await R2.putObject('statnet-games', key, f); if (!r.ok) throw new Error(`R2 put ${key}: ${r.msg}`); };
+  const put = async (key, obj) => { const f = path.join(tmp, 'x.gz'); fs.writeFileSync(f, key.endsWith('.gz') ? zlib.gzipSync(JSON.stringify(obj)) : JSON.stringify(obj)); const r = await R2.putObject('statnet-games', key, f); if (!r.ok) throw new Error(`R2 put ${key}: ${r.msg}`); };
   let hist = { date: day, reads: [] };
   const f = path.join(tmp, 'day.gz'), g = await R2.getObject('statnet-games', `${prefix}/${day}.json.gz`, f);
   if (g.ok) { const b = fs.readFileSync(f); hist = JSON.parse((b[0] === 0x1f && b[1] === 0x8b ? zlib.gunzipSync(b) : b).toString()); }   // the S3 path may hand it back already decompressed
@@ -74,7 +74,7 @@ async function toR2(snap, prefix = 'odds/vegas/nba') {
   console.log(`R2: ${prefix}/${day}.json.gz now holds ${hist.reads.length} reads; ${prefix}-latest updated`);
   // each game's first prices and changes (nba-first.js). Last and on its own: the bets read the two files above
   if (snap.games) try {   // the injury report is stored through here too
-    const k = `${prefix}-games.json.gz`, o = await R2.getObject('statnet-games', k, f); if (!o.ok && !/404/.test(o.msg || '')) throw new Error(`R2 get of ${k} failed (${o.msg}): not overwriting it`);
+    const k = `odds/nba/games-${prefix.split('/')[1]}.json`, o = await R2.getObject('statnet-games', k, f); if (!o.ok && !/404/.test(o.msg || '')) throw new Error(`R2 get of ${k} failed (${o.msg}): not overwriting it`);
     const b = o.ok ? fs.readFileSync(f) : null, { fold } = require('./nba-first.js');
     await put(k, b ? fold(JSON.parse((b[0] === 0x1f && b[1] === 0x8b ? zlib.gunzipSync(b) : b).toString()), snap) : hist.reads.reduce(fold, {}));   // the first time from the day's reads
   } catch (e) { console.log(`::warning::first prices not saved: ${e.message}`); }
