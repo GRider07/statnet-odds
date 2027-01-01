@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // vegas-wide-read.js — a recorder: vegas.hu's basketball prices for every league we follow, hourly, day and night. No bet reads its files.
 // Read like vegas-intl-read.js (headless Chrome opens vegas.hu, the page itself calls the feed; nothing disguised): our leagues' list and
-// the list of all basketball (what else is on the menu), then the handicap ladders of the nearest games.
+// the list of all basketball (what else is on the menu), then the handicap ladders of the nearest games. In the hours the betting table is read,
+// vegas-intl-read.js runs right before it in the same job: the ladders it has just read are taken over (snap.taken), not asked for again.
 //   node pipeline/vegas-wide-read.js [--r2]     without --r2 the snapshot goes to pipeline-cache/ only
 //   node pipeline/vegas-wide-read.js --now      BetHub's EU button (vegas-now.yml): the prices of this moment to vegas/now.json.gz only, nothing recorded
 //   node pipeline/vegas-wide-read.js --list     vegas-list.yml, every 10 minutes from 11:00 to 22:00 in Hungary: our leagues' list alone (two calls less, no ladders), folded into vegas/games.json.gz,
 //                                               so a first price has its minute. The hourly reads and status.json stay the full reading's
-//   node pipeline/vegas-wide-read.js --backfill once, before the first --r2 read: the four live leagues from the saved reads since 2026-11-07
 //   node pipeline/vegas-wide-read.js --self-test
 // R2, only under odds/wide/ (never intl-latest: a change there starts a scoring run):
 //   vegas/reads/<UTC day>.json.gz   every read as it came
@@ -55,24 +55,16 @@ function fold(st, snap) {
       if (v) m.last = snap.at;
     }
   }
-  for (const code of snap.covers || Object.keys(CHAMPS)) st.read[code] = snap.at;   // a league without games was read too
+  for (const code of Object.keys(CHAMPS)) st.read[code] = snap.at;   // a league without games was read too
   return st;
-}
-
-// pure: a saved read of vegas-intl-read.js (no year; no event id before 14 November) -> a snapshot fold() takes. ids = clubs+day -> event id, from the later reads
-const FOUR = ['ACB', 'GEOB', 'DBBF', 'CBFFE'], keyOf = (c, r) => [c, r[0].slice(0, 5), r[1], r[2]].join('|');
-function oldRead(s, ids) {
-  const y = +s.at.slice(0, 4), late = +s.at.slice(5, 7) > 6, leagues = {}, starts = {};
-  for (const c of FOUR) for (const r of s.leagues[c] || []) {
-    const id = r[6] || ids.get(keyOf(c, r)) || keyOf(c, r); starts[id] = `${late && +r[0].slice(0, 2) < 7 ? y + 1 : y}-${r[0]}:00Z`;
-    (leagues[c] ||= []).push([r[0], r[1], r[2], r[3], r[4], r[5] || null, id]);
-  }
-  return { at: s.at, leagues, starts, covers: FOUR };
 }
 
 // quick = somebody is waiting: no wait for the page's pictures, shorter gaps, no ladders of the leagues nobody compares
 const UNCOMPARED = new Set(['LEBL', 'ITA2', 'ABAL', 'CZE2']);
-async function read(quick = false, ladders = true) {
+// pure: the betting table's own read, if it is from this run -> Map(event id -> ladder)
+const FRESH = 10 * 6e4;
+const justRead = (s, now) => new Map(s && now - Date.parse(s.at) < FRESH ? Object.values(s.leagues).flat().filter((r) => r[5] && r[6]).map((r) => [r[6], r[5]]) : []);
+async function read(quick = false, ladders = true, table = null) {
   const browser = await require('puppeteer-core').launch({ executablePath: CHROME, headless: true, timeout: 90000, args: process.platform === 'linux' ? ['--no-sandbox'] : [] });
   const refuse = (where, status) => Object.assign(new Error(`${where}: HTTP ${status}`), REFUSED.has(status) ? { refused: { where, status } } : {});
   try {
@@ -81,8 +73,9 @@ async function read(quick = false, ladders = true) {
     const r = await get(OURS); if (r.status !== 200) throw refuse('list', r.status);
     const at = new Date().toISOString(), all = quick ? null : await get(ALL); if (all && all.status !== 200) throw refuse('list of all', all.status);
     const snap = { at, page: p ? p.status() : null, ...snapshot(JSON.parse(r.body)), menu: all ? snapshot(JSON.parse(all.body)).menu : [] }, now = Date.parse(at);
-    const near = Object.entries(snap.leagues).filter(([c]) => !quick || !UNCOMPARED.has(c)).flatMap(([, l]) => l).map((x) => [Date.parse(snap.starts[x[6]]), x]).filter(([t]) => t > now && t - now < LADDER_H * 36e5).sort((a, b) => a[0] - b[0]).slice(0, ladders ? LADDERS : 0);
-    snap.ladders = 0;
+    const had = justRead(table, now), all_ = Object.values(snap.leagues).flat(); for (const x of all_) if (had.has(x[6])) x[5] = had.get(x[6]);
+    const near = Object.entries(snap.leagues).filter(([c]) => !quick || !UNCOMPARED.has(c)).flatMap(([, l]) => l).filter((x) => !x[5]).map((x) => [Date.parse(snap.starts[x[6]]), x]).filter(([t]) => t > now && t - now < LADDER_H * 36e5).sort((a, b) => a[0] - b[0]).slice(0, ladders ? LADDERS : 0);
+    snap.ladders = 0; snap.taken = all_.filter((x) => x[5]).length;
     for (const [, x] of near) {
       await new Promise((ok) => setTimeout(ok, quick ? 250 : GAP));
       const d = await get(DETAIL + x[6]).catch(() => ({ status: 0 }));
@@ -122,21 +115,6 @@ async function save(S, snap) {
 
 async function saveList(S, snap) { const k = `${BASE}vegas/games.json.gz`, st = await S.get(k); if (!st) throw new Error('no games.json.gz yet: the full reading makes it'); await S.put(k, fold(st, snap)); }
 
-async function backfill(S) {
-  if (await S.get(`${BASE}vegas/games.json.gz`)) throw new Error('games.json.gz is there already: the backfill runs once, before the first read');
-  const all = []; for (let d = Date.parse('2026-11-07'); d <= Date.now(); d += DAY) { const f = await S.get(`odds/vegas/intl/${new Date(d).toISOString().slice(0, 10)}.json.gz`); if (f) all.push(...f.reads); }
-  const st = foldOld(all), done = {}, open = {};
-  for (const [id, g] of Object.entries(st.games)) if (Date.parse(g.start) < Date.now() - 2 * DAY) (done[g.start.slice(0, 7)] ||= {})[id] = g; else open[id] = g;
-  for (const [mon, gs] of Object.entries(done)) await S.put(`${BASE}vegas/done-${mon}.json.gz`, gs);
-  await S.put(`${BASE}vegas/games.json.gz`, { ...st, games: open });
-  const n = {}; for (const g of Object.values(st.games)) n[g.lg] = (n[g.lg] || 0) + 1; console.log(`backfill: ${all.length} reads, games ${JSON.stringify(n)}, still open ${Object.keys(open).length}`);
-}
-function foldOld(all) {
-  all.sort((a, b) => (a.at < b.at ? -1 : 1)); const ids = new Map(), st = {};
-  for (const s of all) for (const c of FOUR) for (const r of s.leagues[c] || []) if (r[6]) ids.set(keyOf(c, r), r[6]);
-  for (const s of all) fold(st, oldRead(s, ids)); return st;
-}
-
 async function selfTest() {
   const e = (id, champId, startDate) => ({ id, champId, status: 0, startDate, name: `H${id} vs. A${id}`, marketIds: [id * 10, id * 10 + 1] });
   const j = { events: [e(1, 3009, '2026-12-31T19:00:00Z'), e(2, 2980, '2027-01-01T01:00:00Z')], champs: [{ id: 2980, name: 'NBA' }],
@@ -148,21 +126,19 @@ async function selfTest() {
   fold(st, { at: at(2), ...s }); fold(st, { at: at(3), ...s }); v.leagues.ACB[0][4] = [-5.5, 1.85, 1.85]; fold(st, { at: at(4), ...v }); v.leagues.ACB[0][4] = null; fold(st, { at: at(5), ...v });
   assert.deepStrictEqual(st.games[1].m.hc, { prev: at(1), ch: [[at(2), -4.5, 1.85, 1.86], [at(4), -5.5, 1.85, 1.85], [at(5)]], last: at(4) }); assert.deepStrictEqual(st.games[1].m.ml, { prev: at(1), ch: [[at(2), null, 1.5, 2.5]], last: at(5) });
   assert.strictEqual(st.read.GEOB, at(5));
-  const o = foldOld([{ at: '2026-12-30T10:00:00.000Z', leagues: { ACB: [['01-02T17:00', 'H', 'A', null, [-3.5, 1.9, 1.9]]] } }, { at: '2026-12-31T10:00:00.000Z', leagues: { ACB: [['01-02T17:00', 'H', 'A', [1.6, 2.2], [-3.5, 1.9, 1.9], null, 77]] } }]);
-  assert.deepStrictEqual(Object.keys(o.games), ['77']); assert.strictEqual(o.games[77].start, '2027-01-02T17:00:00Z'); assert.strictEqual(o.games[77].m.hc.prev, null); assert.strictEqual(o.games[77].m.ml.prev, '2026-12-30T10:00:00.000Z'); assert.strictEqual(o.games[77].m.hc.ch.length, 1);
   { const F = { 'odds/wide/vegas/games.json.gz': { games: {}, read: {} } }, T = { get: async (k) => F[k] || null, put: async (k, v) => { F[k] = v; } }; await saveList(T, { at: at(6), ...s }); assert.deepStrictEqual(Object.keys(F), ['odds/wide/vegas/games.json.gz']); assert.strictEqual(F['odds/wide/vegas/games.json.gz'].games[1].m.ml.ch[0][0], at(6)); }
+  { const s = { at: at(1), leagues: { ACB: [['x', 'H', 'A', null, null, [[-1, 2, 2]], 7], ['x', 'H', 'A', null, null, null, 8]] } }, t = Date.parse(at(1)); assert.deepStrictEqual([[...justRead(s, t + 5 * 6e4)], justRead(s, t + 11 * 6e4).size, justRead(null, t).size], [[[7, [[-1, 2, 2]]]], 0, 0]); }
   Object.assign(process.env, { R2_ACCOUNT_ID: 'x', R2_ACCESS_KEY_ID: 'x', R2_SECRET_ACCESS_KEY: 'x' });
   return Promise.all(['odds/vegas/intl-latest.json.gz', 'odds/wide/../vegas/x'].map((k) => assert.rejects(store().put(k, {}), /only/))).then(() => console.log('vegas-wide-read self-test passed'));
 }
 
-module.exports = { snapshot, fold, foldOld, read, store, REFUSED };
+module.exports = { snapshot, fold, read, store, REFUSED };
 if (require.main === module) (async () => {
   if (process.argv.includes('--self-test')) return selfTest();
-  if (process.argv.includes('--backfill')) return backfill(store());
   const now = process.argv.includes('--now'), list = process.argv.includes('--list'), quick = now || list, S = quick || process.argv.includes('--r2') ? store() : null;
   if (S && await S.get(`${BASE}blocked.json`)) { console.log('::warning::odds/wide/blocked.json exists: Vegas refused an earlier read, nothing is read until a person removes it'); return; }
-  let snap; try { snap = await read(quick, !list); } catch (e) { if (S && e.refused) { await S.put(`${BASE}blocked.json`, { at: new Date().toISOString(), ...e.refused }); } throw e; }
+  let snap; try { snap = await read(quick, !list, S && !quick ? await S.get('odds/vegas/intl-latest.json.gz') : null); } catch (e) { if (S && e.refused) { await S.put(`${BASE}blocked.json`, { at: new Date().toISOString(), ...e.refused }); } throw e; }
   if (S) { if (list) await saveList(S, snap); else if (quick) await S.put(`${BASE}vegas/now.json.gz`, snap); else await save(S, snap); if (REFUSED.has(snap.stopped)) await S.put(`${BASE}blocked.json`, { at: snap.at, where: 'detail', status: snap.stopped }); }
   else { const f = path.join(__dirname, '..', 'pipeline-cache', 'vegas-wide'); fs.mkdirSync(f, { recursive: true }); fs.writeFileSync(path.join(f, snap.at.replace(/[:.]/g, '-') + '.json'), JSON.stringify(snap)); }
-  console.log(`${snap.at}: ${Object.entries(snap.leagues).map(([c, l]) => `${c} ${l.length}`).join(', ') || 'no game'} | page HTTP ${snap.page} | ladders ${snap.ladders}${snap.stopped != null ? `, stopped at HTTP ${snap.stopped}` : ''}`);
+  console.log(`${snap.at}: ${Object.entries(snap.leagues).map(([c, l]) => `${c} ${l.length}`).join(', ') || 'no game'} | page HTTP ${snap.page} | ladders ${snap.ladders}, from the betting table's read ${snap.taken}${snap.stopped != null ? `, stopped at HTTP ${snap.stopped}` : ''}`);
 })().catch((e) => { console.error('FAILED: ' + e.message); process.exit(1); });

@@ -5,11 +5,12 @@
 // R2, only under odds/wide/ (never intl-latest: a change there starts a scoring run):
 //   tippmix/reads/<UTC day>.json.gz   { date, reads: [{ at, tours: [{ name, venue, games }], pages, missed }] }
 //   tippmix/status.json               rewritten by every good read, also with 0 games; soft-fail.js looks at it
+// In the hours the betting table is read, tippmix-intl-read.mjs runs a few minutes before it in the same job: its four leagues are taken over, not asked for again.
 // A game: { proId, start, live, sc, st, home, away, ml, hc: [[home line, home, away]] }; ml null and hc [] = listed without a price yet.
 import assert from 'node:assert';
 import { createRequire } from 'node:module';
 import { readProMarkets, readProLive } from '../odds-watcher/src/pro.js';
-import { session } from './tippmix-intl-read.mjs';
+import { session, TOURS } from './tippmix-intl-read.mjs';
 
 const GAP_MS = 1500, MAX_PAGES = 150, MAX_MISSED = 5, TOP = '/sports/2901/hu/';
 // the countries (or cross-border leagues) of the leagues we follow, as Pro words them; second divisions included, no cups, no women. Not Hungary: the odds Worker reads its games every minute
@@ -20,12 +21,18 @@ const wanted = (t) => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function readWide(open = session, gap = GAP_MS) {
+// pure: the betting table's own read, if it is from this run -> { tournament name: games }; a league it found empty is read here
+const FRESH = 10 * 6e4;
+const justRead = (s, now) => Object.fromEntries(!s || now - Date.parse(s.at) >= FRESH ? [] : Object.entries(TOURS).filter(([c]) => (s.leagues[c] || []).length)
+  .map(([c, name]) => [name, s.leagues[c].map(({ ml1, tot, ...g }) => g)]));
+
+export async function readWide(open = session, gap = GAP_MS, had = {}) {
   const s = await open(), dump = async (topic) => { await sleep(gap); return s.dump(TOP + topic); };
   try {
     const list = await s.dump(TOP + 'tournaments/8'), tours = [], ask = [];
     if (!list.some((t) => t._type === 'TOURNAMENT')) throw new Error('no tournament in the list: its shape changed');
     for (const t of list.filter((x) => x._type === 'TOURNAMENT' && wanted(x))) {
+      if (had[t.templateName]) { tours.push({ name: t.templateName, venue: t.venueName, games: had[t.templateName] }); continue; }
       const recs = await dump(`tournament-aggregator-groups-overview/${t.id}/default-event-info/BOTH/570`), games = [];
       for (const m of recs.filter((x) => x._type === 'MATCH' && (x.statusId === '1' || x.statusId === '2'))) {
         const live = m.statusId === '2', px = readProMarkets(recs, m), lv = live ? readProLive(recs, m) : null;
@@ -55,6 +62,9 @@ async function selfTest() {
   assert.deepStrictEqual(r.tours.map((t) => [t.name, t.games.length]), [['Lengyel bajnokság', 3], ['BNXT Liga', 0]]);
   assert.deepStrictEqual(calls.slice(-2).map((c) => c.split('/')[0]), ['soon', 'late']);   // nearest first, a live game's page is not asked
   assert.deepStrictEqual([r.pages, r.missed, r.tours[0].games[0].ml, r.tours[0].games[1].ml, r.tours[0].games[2].live], [1, 1, [1.5, 2.5], null, true]);
+  const g = { proId: 'p', ml: [1.5, 2.5], hc: [] }, t0 = Date.UTC(2027, 0, 2), snap = { at: new Date(t0).toISOString(), leagues: { ACB: [{ ...g, ml1: null, tot: [] }], GEOB: [] } };
+  assert.deepStrictEqual([justRead(snap, t0 + 5 * 6e4), justRead(snap, t0 + 11 * 6e4), justRead(null, t0)], [{ 'Spanyol bajnokság': [g] }, {}, {}]);
+  calls.length = 0; const k = await readWide(open, 0, { 'Lengyel bajnokság': [g] }); assert.deepStrictEqual([k.tours[0].games, k.pages, calls.length], [[g], 0, 2]);   // taken over: only the list and the other league are asked
   await assert.rejects(readWide(async () => ({ close() {}, dump: async () => [] }), 0), /shape/);
   console.log('tippmix-wide-read self-test passed');
 }
@@ -62,13 +72,14 @@ async function selfTest() {
 if (process.argv.includes('--self-test')) await selfTest();
 else if (process.argv[1].endsWith('tippmix-wide-read.mjs')) {
   try {
-    const read = { at: new Date().toISOString(), ...await readWide() }, n = Object.fromEntries(read.tours.map((t) => [`${t.venue}: ${t.name}`, t.games.length]));
-    if (process.argv.includes('--r2')) {
-      const S = createRequire(import.meta.url)('./vegas-wide-read.js').store(), day = read.at.slice(0, 10), key = `odds/wide/tippmix/reads/${day}.json.gz`;
+    const S = process.argv.includes('--r2') ? createRequire(import.meta.url)('./vegas-wide-read.js').store() : null, had = justRead(S && await S.get('odds/tippmix/intl-latest.json.gz'), Date.now());
+    const read = { at: new Date().toISOString(), ...await readWide(session, GAP_MS, had) }, n = Object.fromEntries(read.tours.map((t) => [`${t.venue}: ${t.name}`, t.games.length]));
+    if (S) {
+      const day = read.at.slice(0, 10), key = `odds/wide/tippmix/reads/${day}.json.gz`;
       const h = (await S.get(key)) || { date: day, reads: [] }; h.reads.push(read); await S.put(key, h);
       await S.put('odds/wide/tippmix/status.json', { at: read.at, games: Object.values(n).reduce((a, b) => a + b, 0), tours: n, pages: read.pages, missed: read.missed });
     }
     const priced = read.tours.flatMap((t) => t.games).filter((g) => g.ml || g.hc.length).length;
-    console.log(`${read.at}: ${Object.entries(n).map(([k, v]) => `${k} ${v}`).join(', ') || 'no game'} | priced ${priced} | pages ${read.pages}, without a reply ${read.missed}`);
+    console.log(`${read.at}: ${Object.entries(n).map(([k, v]) => `${k} ${v}`).join(', ') || 'no game'} | priced ${priced} | from the betting table's read ${Object.keys(had).length} leagues, pages ${read.pages}, without a reply ${read.missed}`);
   } catch (e) { console.error('FAILED: ' + e.message + ' (a refusal means Pro does not want this client: stop, do not work around it)'); process.exit(1); }
 }

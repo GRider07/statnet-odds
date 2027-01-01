@@ -1,10 +1,13 @@
 name: wide-watch
-# vegas.hu and Tippmix Pro prices for every league we follow, hourly, recorded for later comparison: R2 odds/wide/ only. Read only, nothing is bet.
+run-name: wide-watch${{ inputs.table && ' + betting table' || '' }}
+# THE reader of vegas.hu and Tippmix Pro for every foreign league we follow, hourly. Read only, nothing is bet.
+#   table = true (08-22 UTC): first the four leagues of the betting table (ACB, GEOB, DBBF, CBFFE) into R2 odds/{vegas,tippmix}/intl*, a program of their own;
+#   always: every league into R2 odds/wide/ (the four leagues' pages are taken over from the read just made).
 # Started by a Cloudflare Worker (workflow_dispatch). After a refusal nobody reads until a person removes odds/wide/blocked.json.
 on:
   workflow_dispatch:
     inputs:
-      backfill: { description: 'once, before the first read: the four live leagues from the saved reads', type: boolean, default: false }
+      table: { description: 'read the betting table first', type: boolean, default: false }
 permissions:
   contents: read
   actions: read   # soft-fail.js looks up the previous run
@@ -27,8 +30,12 @@ jobs:
         with: { node-version: 22 }
       - run: npm ci --prefix pipeline --no-audit --no-fund
         env: { PUPPETEER_SKIP_DOWNLOAD: 'true' }
-      - run: node pipeline/vegas-wide-read.js --backfill
-        if: ${{ inputs.backfill }}
+      # soft-fail.js: one miss is a warning, a second miss in a row of the same book fails the run. Each step runs whatever happened to the others
+      - run: node pipeline/soft-fail.js odds/vegas/intl-latest.json.gz -- node pipeline/vegas-intl-read.js --r2
+        if: ${{ inputs.table }}
+      - run: node pipeline/soft-fail.js odds/tippmix/intl-latest.json.gz -- node pipeline/tippmix-intl-read.mjs --r2
+        if: ${{ !cancelled() && inputs.table }}
       - run: node pipeline/soft-fail.js odds/wide/status.json -- node pipeline/vegas-wide-read.js --r2
-      - run: node pipeline/soft-fail.js odds/wide/tippmix/status.json -- node pipeline/tippmix-wide-read.mjs --r2   # after Vegas, also when Vegas failed
+        if: ${{ !cancelled() }}
+      - run: node pipeline/soft-fail.js odds/wide/tippmix/status.json -- node pipeline/tippmix-wide-read.mjs --r2
         if: ${{ !cancelled() }}
