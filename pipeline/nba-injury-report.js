@@ -1,5 +1,5 @@
 // nba-injury-report.js — find and read the newest official NBA injury report for a date (ESPN's feed as the backup).
-// Shared by nba-live-score.js (the scorer) and nba-injury-read.js (the price-read job's copy, public repo statnet-odds).
+// Shared by nba-live-score.js (the scorer) and nba-report-games.js (a copy runs in the public repo statnet-odds).
 // A copy lives in GRider07/statnet-odds: a change here goes there too.
 'use strict';
 const fs = require('fs'), path = require('path'), { execFileSync } = require('child_process');

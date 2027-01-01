@@ -1,6 +1,6 @@
 name: vegas-now
 # vegas.hu's prices of this moment, on command: the refresh button of the owner's page, started through a Cloudflare Worker (workflow_dispatch).
-# Writes R2 odds/wide/vegas/now.json.gz only. Read only, nothing is bet. Like wide-watch.yml, nothing is read while odds/wide/blocked.json exists.
+# Writes R2 odds/wide/vegas/now.json.gz only. Read only, nothing is bet. Like prices.yml, nothing is read while odds/wide/blocked.json exists.
 on:
   workflow_dispatch:
 permissions:
