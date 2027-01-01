@@ -72,6 +72,12 @@ async function toR2(snap, prefix = 'odds/vegas/nba') {
   await put(`${prefix}/${day}.json.gz`, hist);
   await put(`${prefix}-latest.json.gz`, snap);
   console.log(`R2: ${prefix}/${day}.json.gz now holds ${hist.reads.length} reads; ${prefix}-latest updated`);
+  // each game's first prices and changes (nba-first.js). Last and on its own: the bets read the two files above
+  if (snap.games) try {   // the injury report is stored through here too
+    const k = `${prefix}-games.json.gz`, o = await R2.getObject('statnet-games', k, f); if (!o.ok && !/404/.test(o.msg || '')) throw new Error(`R2 get of ${k} failed (${o.msg}): not overwriting it`);
+    const b = o.ok ? fs.readFileSync(f) : null, { fold } = require('./nba-first.js');
+    await put(k, b ? fold(JSON.parse((b[0] === 0x1f && b[1] === 0x8b ? zlib.gunzipSync(b) : b).toString()), snap) : hist.reads.reduce(fold, {}));   // the first time from the day's reads
+  } catch (e) { console.log(`::warning::first prices not saved: ${e.message}`); }
 }
 
 if (require.main === module) (async () => {
