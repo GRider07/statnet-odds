@@ -21,7 +21,7 @@ const { rows, ladder } = require('./vegas-nba-read.js');
 const CHROME = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : '/usr/bin/google-chrome');
 // LEBL, ITA2, ABAL: recorded, never compared. No id known for KZS, MKSL, SUI, KKI, HUN, WHUN: `seen` in status.json keeps every other competition ever listed
 const CHAMPS = { ACB: 3009, GEOB: 4480, DBBF: 3017, CBFFE: 3068, ITA1: 8053, BNXT: 33680, FIN: 3005, OEBL: 3008, FPDB: 3073, ISR: 2987, KOK: 3550, ABAL: 7197, KLS: 3048, TBL: 3127, BSL: 3014,
-  PLK: 2985, LEBL: 2994, FRB: 3410, GBL: 2982, BBL: 3004, FRA1: 3007, FRA2: 3698, SBBF: 3097, LKL: 2978, HKS: 3534, SLB: 49867, ITA2: 3000, CZE2: 3348, PL1L: 3408, FUBB: 3320 };
+  PLK: 2985, LEBL: 2994, FRB: 3410, GBL: 2982, BBL: 3004, FRA1: 3007, FRA2: 3698, SBBF: 3097, LKL: 2978, HKS: 3534, SLB: 49867, ITA2: 3000, CZE2: 3348, PL1L: 3408, FUBB: 3320, WITA: 2999 };
 const CODE = new Map(Object.entries(CHAMPS).map(([c, id]) => [id, c]));
 const API = 'https://hu-sb2frontend-altenar2.biahosted.com/api/widget/', Q = 'culture=hu-HU&timezoneOffset=-60&integration=vegashu2&deviceType=1&numFormat=hu-HU&countryCode=HU';
 // the leagues by name: Vegas's list of all basketball leaves games out (4 of our 29 on 31 December 2026)

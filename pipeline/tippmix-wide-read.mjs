@@ -13,9 +13,11 @@ import { readProMarkets, readProLive } from '../odds-watcher/src/pro.js';
 import { session, TOURS } from './tippmix-intl-read.mjs';
 
 const GAP_MS = 1500, MAX_PAGES = 150, MAX_MISSED = 5, TOP = '/sports/2901/hu/';
-// the countries (or cross-border leagues) of the leagues we follow, as Pro words them; second divisions included, no cups, no women. Not Hungary: the odds Worker reads its games every minute
+// the countries (or cross-border leagues) of the leagues we follow, as Pro words them; second divisions included, no cups, of the women only the leagues in WOMEN. Not Hungary: the odds Worker reads its games every minute
 const OURS = /spanyol|cseh|\bdán|georgi|grúz|német|bnxt|török|finn|portug|franci|román|uruguay|görög|horvát|izrael|olasz|izland|szerb|cipr|szlovén|litv|maced|osztrák|ausztria|lengyel|svéd|brit|\bangol(?!a)|anglia|svájc|szlovák|koszov|brazil|argent|bosny|albán|ukrán|norvég|észt/i;
+const WOMEN = ['Olasz bajnokság, női'];
 const wanted = (t) => {
+  if (WOMEN.includes(t.templateName)) return true;
   const n = `${t.name || ''} ${t.templateName || ''}`;
   return OURS.test(`${t.venueName || ''} ${t.templateName || ''} `) && !/n[őo]i|women|kupa|cup|NCAA/i.test(n);
 };
@@ -55,16 +57,16 @@ async function selfTest() {
   const M = (id, statusId, h) => ({ _type: 'MATCH', id, statusId, startTime: Date.UTC(2027, 0, 2, h), homeParticipantId: 'H', awayParticipantId: 'A', homeParticipantName: 'H' + id, awayParticipantName: 'A' + id });
   const T = (id, venueName, templateName) => ({ _type: 'TOURNAMENT', id, venueName, templateName, name: templateName + ' 2026/2027' });
   const ml = (id, h, a) => [{ _type: 'MARKET', id: 'k', eventId: id, bettingTypeId: '466', eventPartId: '60' }, ...[['H', h], ['A', a]].flatMap(([p, odds]) => [{ _type: 'OUTCOME', id: p, paramParticipantId1: p }, { _type: 'MARKET_OUTCOME_RELATION', marketId: 'k', outcomeId: p }, { _type: 'BETTING_OFFER', outcomeId: p, odds }])];
-  const calls = [], answers = { 'tournaments/8': [T('1', 'Lengyelország', 'Lengyel bajnokság'), T('2', 'Lengyelország', 'Lengyel bajnokság, női'), T('3', 'Magyarország', 'NB I, női'), T('4', 'Magyarország', 'NB I/B'), T('5', 'USA', 'NBA'), T('6', 'Európa', 'BNXT Liga'), T('7', 'Jordánia', 'Jordán bajnokság')],
+  const calls = [], answers = { 'tournaments/8': [T('1', 'Lengyelország', 'Lengyel bajnokság'), T('2', 'Lengyelország', 'Lengyel bajnokság, női'), T('3', 'Magyarország', 'NB I, női'), T('4', 'Magyarország', 'NB I/B'), T('5', 'USA', 'NBA'), T('6', 'Európa', 'BNXT Liga'), T('7', 'Jordánia', 'Jordán bajnokság'), T('8', 'Olaszország', 'Olasz bajnokság, női'), T('9', 'Olaszország', 'Olasz 2., női')],
     'tournament-aggregator-groups-overview/1/default-event-info/BOTH/570': [M('late', '1', 20), M('soon', '1', 10), M('now', '2', 1), M('over', '3', 0)], 'late/match-odds/market-group/Nepszeru': ml('late', 1.5, 2.5) };
   const open = async () => ({ close() {}, dump: async (t) => { const k = t.replace(TOP, ''); calls.push(k); if (k.startsWith('soon/')) throw new Error('timeout ' + t); return answers[k] || []; } });
   const r = await readWide(open, 0);
-  assert.deepStrictEqual(r.tours.map((t) => [t.name, t.games.length]), [['Lengyel bajnokság', 3], ['BNXT Liga', 0]]);
+  assert.deepStrictEqual(r.tours.map((t) => [t.name, t.games.length]), [['Lengyel bajnokság', 3], ['BNXT Liga', 0], ['Olasz bajnokság, női', 0]]);
   assert.deepStrictEqual(calls.slice(-2).map((c) => c.split('/')[0]), ['soon', 'late']);   // nearest first, a live game's page is not asked
   assert.deepStrictEqual([r.pages, r.missed, r.tours[0].games[0].ml, r.tours[0].games[1].ml, r.tours[0].games[2].live], [1, 1, [1.5, 2.5], null, true]);
   const g = { proId: 'p', ml: [1.5, 2.5], hc: [] }, t0 = Date.UTC(2027, 0, 2), snap = { at: new Date(t0).toISOString(), leagues: { ACB: [{ ...g, ml1: null, tot: [] }], GEOB: [] } };
   assert.deepStrictEqual([justRead(snap, t0 + 5 * 6e4), justRead(snap, t0 + 11 * 6e4), justRead(null, t0)], [{ 'Spanyol bajnokság': [g] }, {}, {}]);
-  calls.length = 0; const k = await readWide(open, 0, { 'Lengyel bajnokság': [g] }); assert.deepStrictEqual([k.tours[0].games, k.pages, calls.length], [[g], 0, 2]);   // taken over: only the list and the other league are asked
+  calls.length = 0; const k = await readWide(open, 0, { 'Lengyel bajnokság': [g] }); assert.deepStrictEqual([k.tours[0].games, k.pages, calls.length], [[g], 0, 3]);   // taken over: only the list and the other league are asked
   await assert.rejects(readWide(async () => ({ close() {}, dump: async () => [] }), 0), /shape/);
   console.log('tippmix-wide-read self-test passed');
 }
