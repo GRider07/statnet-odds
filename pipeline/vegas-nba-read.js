@@ -63,7 +63,7 @@ async function read() {
 // R2 <prefix>-latest.json.gz = this read, <prefix>/<UTC date>.json.gz = the day's reads (also used by tippmix-nba-read.mjs)
 async function toR2(snap, prefix = 'odds/vegas/nba') {
   const R2 = require('./r2-put.js'), tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'odds-')), day = snap.at.slice(0, 10);
-  const put = async (key, obj) => { const f = path.join(tmp, 'x.gz'); fs.writeFileSync(f, key.endsWith('.gz') ? zlib.gzipSync(JSON.stringify(obj)) : JSON.stringify(obj)); const r = await R2.putObject('statnet-games', key, f); if (!r.ok) throw new Error(`R2 put ${key}: ${r.msg}`); };
+  const put = async (key, obj) => { const f = path.join(tmp, 'x.gz'); fs.writeFileSync(f, zlib.gzipSync(JSON.stringify(obj))); const r = await R2.putObject('statnet-games', key, f);   /* packed whatever its name: r2-put.js labels everything gzip */ if (!r.ok) throw new Error(`R2 put ${key}: ${r.msg}`); };
   let hist = { date: day, reads: [] };
   const f = path.join(tmp, 'day.gz'), g = await R2.getObject('statnet-games', `${prefix}/${day}.json.gz`, f);
   if (g.ok) { const b = fs.readFileSync(f); hist = JSON.parse((b[0] === 0x1f && b[1] === 0x8b ? zlib.gunzipSync(b) : b).toString()); }   // the S3 path may hand it back already decompressed
