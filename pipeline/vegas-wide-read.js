@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // vegas-wide-read.js — a recorder: vegas.hu's basketball prices for every league we follow, hourly, day and night. No bet reads its files.
 // Read like vegas-intl-read.js (headless Chrome opens vegas.hu, the page itself calls the feed; nothing disguised): our leagues' list and
-// the list of all basketball (what else is on the menu), then the handicap ladders of the nearest games. In the hours the betting table is read,
+// Vegas's own menu (which other leagues it has), then the handicap ladders of the nearest games. In the hours the betting table is read,
 // vegas-intl-read.js runs right before it in the same job: the ladders it has just read are taken over (snap.taken), not asked for again.
 //   node pipeline/vegas-wide-read.js [--r2]     without --r2 the snapshot goes to pipeline-cache/ only
 //   node pipeline/vegas-wide-read.js --now      BetHub's EU button (vegas-now.yml): the prices of this moment to vegas/now.json.gz only, nothing recorded
 //   node pipeline/vegas-wide-read.js --blocked  exit 0 = Vegas refused an earlier read (the NBA step of prices.yml then stays out), 1 = it did not
 //   node pipeline/vegas-wide-read.js --list     every 10 minutes from 09:00 to 22:00 in Hungary: our leagues' list alone (two calls less, no ladders), folded into vegas/games.json.gz,
 //                                               so a first price has its minute. The hourly reads and status.json stay the full reading's
+//   node pipeline/vegas-wide-read.js --menu     every basketball league on Vegas's menu now, with its number and ours marked: a new league is looked for here first. Stores nothing
 //   node pipeline/vegas-wide-read.js --self-test
 // R2, only under odds/wide/ (never intl-latest: a change there starts a scoring run):
 //   vegas/reads/<UTC day>.json.gz   every read as it came
@@ -20,25 +21,31 @@
 const fs = require('fs'), path = require('path'), zlib = require('zlib'), os = require('os'), assert = require('assert');
 const { rows, ladder } = require('./vegas-nba-read.js');
 const CHROME = process.env.CHROME_PATH || (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : '/usr/bin/google-chrome');
-// LEBL, ITA2, ABAL: recorded, never compared. No id known for KZS, MKSL, SUI, KKI, HUN, WHUN: `seen` in status.json keeps every other competition ever listed
+// LEBL, ITA2, ABAL: recorded, never compared. Not on the menu on 2 January 2027: MKSL, KKI, KOSL, HUN, WHUN. `seen` in status.json keeps every other league ever on it
 const CHAMPS = { ACB: 3009, GEOB: 4480, DBBF: 3017, CBFFE: 3068, ITA1: 8053, BNXT: 33680, FIN: 3005, OEBL: 3008, FPDB: 3073, ISR: 2987, KOK: 3550, ABAL: 7197, KLS: 3048, TBL: 3127, BSL: 3014,
-  PLK: 2985, LEBL: 2994, FRB: 3410, GBL: 2982, BBL: 3004, FRA1: 3007, FRA2: 3698, SBBF: 3097, LKL: 2978, HKS: 3534, SLB: 49867, ITA2: 3000, CZE2: 3348, PL1L: 3408, FUBB: 3320, WITA: 2999 };
+  PLK: 2985, LEBL: 2994, FRB: 3410, GBL: 2982, BBL: 3004, FRA1: 3007, FRA2: 3698, SBBF: 3097, LKL: 2978, HKS: 3534, SLB: 49867, ITA2: 3000, CZE2: 3348, PL1L: 3408, FUBB: 3320, WITA: 2999, SUI: 3418, KZS: 3417, NBB: 3001 };
 const CODE = new Map(Object.entries(CHAMPS).map(([c, id]) => [id, c]));
 const API = 'https://hu-sb2frontend-altenar2.biahosted.com/api/widget/', Q = 'culture=hu-HU&timezoneOffset=-60&integration=vegashu2&deviceType=1&numFormat=hu-HU&countryCode=HU';
 // the leagues by name: Vegas's list of all basketball leaves games out (4 of our 29 on 31 December 2026)
-const OURS = `${API}GetEvents?${Q}&eventCount=0&sportId=0&champIds=${Object.values(CHAMPS).join()}`, ALL = `${API}GetEvents?${Q}&eventCount=0&sportId=67&champIds=0`, DETAIL = `${API}GetEventDetails?${Q}&eventId=`;
+const OURS = `${API}GetEvents?${Q}&eventCount=0&sportId=0&champIds=${Object.values(CHAMPS).join()}`, MENU = `${API}GetSportMenu?${Q}&period=0`, DETAIL = `${API}GetEventDetails?${Q}&eventId=`;
 const REFUSED = new Set([401, 403, 429, 451]), LADDERS = 45, GAP = 1500, LADDER_H = 36, BASE = 'odds/wide/', DAY = 864e5;
 
-// pure: feed JSON -> { leagues: { code: rows }, starts: { event id: full tip-off time }, menu: [[champ id, name, games]] of everything else }
+// pure: feed JSON -> { leagues: { code: rows }, starts: { event id: full tip-off time } }
 function snapshot(j) {
   if (!Array.isArray(j.events) || !Array.isArray(j.markets) || !Array.isArray(j.odds)) throw new Error('the feed has no events/markets/odds list: its shape changed');
-  const ev = new Map(j.events.map((e) => [e.id, e])), leagues = {}, starts = {}, rest = {}, name = new Map((j.champs || []).map((c) => [c.id, c.name]));
+  const ev = new Map(j.events.map((e) => [e.id, e])), leagues = {}, starts = {};
+  let other = 0;
   for (const r of rows(j)) {
     const e = ev.get(r[6]), code = CODE.get(e.champId);
-    if (code) { (leagues[code] ||= []).push(r); starts[e.id] = e.startDate; } else rest[e.champId] = (rest[e.champId] || 0) + 1;
+    if (code) { (leagues[code] ||= []).push(r); starts[e.id] = e.startDate; } else other++;
   }
-  if (j.events.some((e) => e.status === 0) && !Object.keys(leagues).length && !Object.keys(rest).length) throw new Error(`0 games parsed from ${j.events.length} events: the feed's shape changed`);
-  return { leagues, starts, menu: Object.entries(rest).map(([id, n]) => [+id, name.get(+id) || '?', n]) };
+  if (j.events.some((e) => e.status === 0) && !Object.keys(leagues).length && !other) throw new Error(`0 games parsed from ${j.events.length} events: the feed's shape changed`);
+  return { leagues, starts };
+}
+// pure: Vegas's own menu -> [[champ id, 'country: league', games]] of basketball. Its list of all basketball events (read here until 2 January 2027) leaves leagues out: Switzerland, Slovenia and Brazil were never seen in it
+function menuOf(m) {
+  const s = (m.sports || []).find((x) => x.id === 67), C = new Map((m.champs || []).map((c) => [c.id, c])); if (!s || !C.size) throw new Error("the menu has no basketball: its shape changed");
+  return (m.categories || []).filter((c) => s.catIds.includes(c.id)).flatMap((c) => c.champIds.map((id) => C.get(id)).filter(Boolean).map((x) => [x.id, `${c.name}: ${x.name}`, x.eventsCount]));
 }
 
 // pure: one read into the records. A market = { prev: the league's read before the first sight (null = none), ch: [[at, line, home, away], ...] every change
@@ -65,15 +72,16 @@ const UNCOMPARED = new Set(['LEBL', 'ITA2', 'ABAL', 'CZE2']);
 // pure: the betting table's own read, if it is from this run -> Map(event id -> ladder)
 const FRESH = 10 * 6e4;
 const justRead = (s, now) => new Map(s && now - Date.parse(s.at) < FRESH ? Object.values(s.leagues).flat().filter((r) => r[5] && r[6]).map((r) => [r[6], r[5]]) : []);
-async function read(quick = false, ladders = true, table = null) {
+async function read(quick = false, ladders = true, table = null, menuOnly = false) {
   const browser = await require('puppeteer-core').launch({ executablePath: CHROME, headless: true, timeout: 90000, args: process.platform === 'linux' ? ['--no-sandbox'] : [] });
   const refuse = (where, status) => Object.assign(new Error(`${where}: HTTP ${status}`), REFUSED.has(status) ? { refused: { where, status } } : {});
   try {
     const page = await browser.newPage(), get = (u) => page.evaluate(async (x) => { const r = await fetch(x); return { status: r.status, body: r.status === 200 ? await r.text() : '' }; }, u);
     const p = await page.goto('https://vegas.hu/sports', { waitUntil: quick ? 'domcontentloaded' : 'networkidle2', timeout: 60000 });
+    if (menuOnly) { const m = await get(MENU); if (m.status !== 200) throw refuse('menu', m.status); return menuOf(JSON.parse(m.body)); }
     const r = await get(OURS); if (r.status !== 200) throw refuse('list', r.status);
-    const at = new Date().toISOString(), all = quick ? null : await get(ALL); if (all && all.status !== 200) throw refuse('list of all', all.status);
-    const snap = { at, page: p ? p.status() : null, ...snapshot(JSON.parse(r.body)), menu: all ? snapshot(JSON.parse(all.body)).menu : [] }, now = Date.parse(at);
+    const at = new Date().toISOString(), all = quick ? null : await get(MENU); if (all && all.status !== 200) throw refuse('menu', all.status);
+    const snap = { at, page: p ? p.status() : null, ...snapshot(JSON.parse(r.body)), menu: all ? menuOf(JSON.parse(all.body)).filter(([id]) => !CODE.has(id)) : [] }, now = Date.parse(at);
     const had = justRead(table, now), all_ = Object.values(snap.leagues).flat(); for (const x of all_) if (had.has(x[6])) x[5] = had.get(x[6]);
     const near = Object.entries(snap.leagues).filter(([c]) => !quick || !UNCOMPARED.has(c)).flatMap(([, l]) => l).filter((x) => !x[5]).map((x) => [Date.parse(snap.starts[x[6]]), x]).filter(([t]) => t > now && t - now < LADDER_H * 36e5).sort((a, b) => a[0] - b[0]).slice(0, ladders ? LADDERS : 0);
     snap.ladders = 0; snap.taken = all_.filter((x) => x[5]).length;
@@ -126,7 +134,8 @@ async function selfTest() {
   const j = { events: [e(1, 3009, '2026-12-31T19:00:00Z'), e(2, 2980, '2027-01-01T01:00:00Z')], champs: [{ id: 2980, name: 'NBA' }],
     markets: [1, 2].flatMap((i) => [{ id: i * 10, typeId: 219, oddIds: [i * 100, i * 100 + 1] }, { id: i * 10 + 1, typeId: 223, sv: '-4.5', oddIds: [i * 100 + 2, i * 100 + 3] }]),
     odds: [1, 2].flatMap((i) => [1.5, 2.5, 1.85, 1.86].map((price, k) => ({ id: i * 100 + k, price }))) };
-  const s = snapshot(j); assert.deepStrictEqual(s, { leagues: { ACB: [['12-31T19:00', 'H1', 'A1', [1.5, 2.5], [-4.5, 1.85, 1.86], null, 1]] }, starts: { 1: '2026-12-31T19:00:00Z' }, menu: [[2980, 'NBA', 1]] });
+  const s = snapshot(j); assert.deepStrictEqual(s, { leagues: { ACB: [['12-31T19:00', 'H1', 'A1', [1.5, 2.5], [-4.5, 1.85, 1.86], null, 1]] }, starts: { 1: '2026-12-31T19:00:00Z' } });
+  assert.deepStrictEqual(menuOf({ sports: [{ id: 67, catIds: [5] }], categories: [{ id: 5, name: 'Svájc', champIds: [3418] }, { id: 6, name: 'Svájc', champIds: [3059] }], champs: [{ id: 3418, name: 'SB Liga', eventsCount: 4 }, { id: 3059, name: 'foci', eventsCount: 7 }] }), [[3418, 'Svájc: SB Liga', 4]]); assert.throws(() => menuOf({}), /menu/);
   assert.throws(() => snapshot({ events: [] }), /shape/); assert.throws(() => snapshot({ events: [{ status: 0, name: 'A - B' }], markets: [], odds: [] }), /shape/);
   const at = (h) => `2026-12-30T0${h}:00:00.000Z`, none = { leagues: {}, starts: {} }, st = fold({}, { at: at(1), ...none }), v = JSON.parse(JSON.stringify(s));
   fold(st, { at: at(2), ...s }); fold(st, { at: at(3), ...s }); v.leagues.ACB[0][4] = [-5.5, 1.85, 1.85]; fold(st, { at: at(4), ...v }); v.leagues.ACB[0][4] = null; fold(st, { at: at(5), ...v });
@@ -141,6 +150,7 @@ async function selfTest() {
 module.exports = { snapshot, fold, read, store, retire, REFUSED };
 if (require.main === module) (async () => {
   if (process.argv.includes('--self-test')) return selfTest();
+  if (process.argv.includes('--menu')) return console.log((await read(true, false, null, true)).map(([id, name, n]) => `${String(id).padStart(6)}  ${name}, ${n} listed${CODE.has(id) ? `  = ${CODE.get(id)}, read` : ''}`).join('\n'));
   if (process.argv.includes('--blocked')) { if (!(await store().get(`${BASE}blocked.json`))) process.exit(1); return console.log('::warning::Vegas refused an earlier read: the NBA is not read there either until a person removes odds/wide/blocked.json'); }
   const now = process.argv.includes('--now'), list = process.argv.includes('--list'), quick = now || list, S = quick || process.argv.includes('--r2') ? store() : null;
   if (S && await S.get(`${BASE}blocked.json`)) { console.log('::warning::odds/wide/blocked.json exists: Vegas refused an earlier read, nothing is read until a person removes it'); return; }
