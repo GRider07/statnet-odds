@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // nba-report-games.js — which games the newest official NBA injury report lists, into R2 odds/nba/report-games.json:
 // { at, date, name, games: ["LAL@NOP|2026-12-31", ...] }. The odds-watcher Worker starts an open NBA run for a waiting game only once
-// it is here (owner 2026-12-31); it reads the same report the same way as nba-live-score.js --open: today's newest, before 10:00 ET
-// yesterday's last, never ESPN (no game dates). A report that cannot be read leaves the old file: the Worker sees its age and goes back
+// it is here (owner 2026-12-31); it reads the same report the same way as nba-live-score.js --open: today's newest, or
+// yesterday's last while today's has no player, never ESPN (no game dates). A report that cannot be read leaves the old file: the Worker sees its age and goes back
 // to hourly tries, as on a day whose report lists no game (24 December). Lives in the private repo, a copy runs in GRider07/statnet-odds (nba-report.yml). Needs pdftotext.
 //   node pipeline/nba-report-games.js [--r2]
 'use strict';

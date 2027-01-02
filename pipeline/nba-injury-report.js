@@ -10,12 +10,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const etClock = (ms) => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(ms).map((x) => [x.type, x.value])); return new Date(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:00Z`); };
 const etDate = (ms) => etClock(ms).toISOString().slice(0, 10);
 
-// newest official report for date: 15-minute slots back from now (polite: 1 s apart, stops on a block); dir holds the PDF
+// newest official report for date: 15-minute slots back from now, day and night (owner 2027-01-02; before that none was looked for before 10:00 ET), at most 7 hours
+// (polite: 1 s apart, stops on a block); dir holds the PDF. A morning report with no player in it (the day before a day without games) = null: the evening's says more
 async function report(date, dir) {
   const HDR = { 'User-Agent': 'StatNet research (NBA model dry run, on command)' };
   const now = Date.now();
-  const nowET = etClock(now), start = date === etDate(now) ? nowET.getUTCHours() * 60 + nowET.getUTCMinutes() : 23 * 60;
-  for (let m = Math.floor(start / 15) * 15, tries = 0; m >= 10 * 60 && tries < 28; m -= 15, tries++) {
+  const nowET = etClock(now), start = date === etDate(now) ? nowET.getUTCHours() * 60 + nowET.getUTCMinutes() : 23 * 60 + 45;
+  for (let m = Math.floor(start / 15) * 15, tries = 0; m >= 0 && tries < 28; m -= 15, tries++) {
     const h = Math.floor(m / 60), name = `${String(((h + 11) % 12) + 1).padStart(2, '0')}_${String(m % 60).padStart(2, '0')}${h < 12 ? 'AM' : 'PM'}`;
     const url = `https://ak-static.cms.nba.com/referee/injury/Injury-Report_${date}_${name}.pdf`;
     await sleep(1000);
@@ -24,7 +25,8 @@ async function report(date, dir) {
       const tmp = path.join(dir, 'injury', '_live.pdf');
       fs.mkdirSync(path.dirname(tmp), { recursive: true });   // a GitHub runner starts without injury/ (not in the state pack)
       fs.writeFileSync(tmp, Buffer.from(await r.arrayBuffer()));
-      return { name, rows: parse(execFileSync('pdftotext', ['-raw', tmp, '-']).toString()) };
+      const rows = parse(execFileSync('pdftotext', ['-raw', tmp, '-']).toString());
+      return rows.length || m >= 10 * 60 ? { name, rows } : null;
     }
     if (r.status !== 403 && r.status !== 404) throw new Error(`injury report host answered ${r.status}: stopping`);
   }
