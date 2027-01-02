@@ -27,9 +27,13 @@ const CHAMPS = { ACB: 3009, GEOB: 4480, DBBF: 3017, CBFFE: 3068, ITA1: 8053, BNX
 const CODE = new Map(Object.entries(CHAMPS).map(([c, id]) => [id, c]));
 const API = 'https://hu-sb2frontend-altenar2.biahosted.com/api/widget/', Q = 'culture=hu-HU&timezoneOffset=-60&integration=vegashu2&deviceType=1&numFormat=hu-HU&countryCode=HU';
 // the leagues by name: Vegas's list of all basketball leaves games out (4 of our 29 on 31 December 2026)
-const OURS = `${API}GetEvents?${Q}&eventCount=0&sportId=0&champIds=${Object.values(CHAMPS).join()}`, MENU = `${API}GetSportMenu?${Q}&period=0`, DETAIL = `${API}GetEventDetails?${Q}&eventId=`;
+// At most 25 leagues a question: Vegas answers for the first 30 and drops the rest without a word (2 January 2027: WITA was lost that way from its first day)
+const groups = (ids) => Array.from({ length: Math.ceil(ids.length / 25) }, (_, i) => ids.slice(i * 25, i * 25 + 25));
+const OURS = groups(Object.values(CHAMPS)).map((g) => `${API}GetEvents?${Q}&eventCount=0&sportId=0&champIds=${g.join()}`), MENU = `${API}GetSportMenu?${Q}&period=0`, DETAIL = `${API}GetEventDetails?${Q}&eventId=`;
 const REFUSED = new Set([401, 403, 429, 451]), LADDERS = 45, GAP = 1500, LADDER_H = 36, BASE = 'odds/wide/', DAY = 864e5;
 
+// pure: the answers to several questions as one
+function joined(js) { if (js.some((j) => !['events', 'markets', 'odds'].every((k) => Array.isArray(j[k])))) throw new Error('the feed has no events/markets/odds list: its shape changed'); return Object.fromEntries(['events', 'markets', 'odds'].map((k) => [k, js.flatMap((j) => j[k])])); }
 // pure: feed JSON -> { leagues: { code: rows }, starts: { event id: full tip-off time } }
 function snapshot(j) {
   if (!Array.isArray(j.events) || !Array.isArray(j.markets) || !Array.isArray(j.odds)) throw new Error('the feed has no events/markets/odds list: its shape changed');
@@ -79,9 +83,9 @@ async function read(quick = false, ladders = true, table = null, menuOnly = fals
     const page = await browser.newPage(), get = (u) => page.evaluate(async (x) => { const r = await fetch(x); return { status: r.status, body: r.status === 200 ? await r.text() : '' }; }, u);
     const p = await page.goto('https://vegas.hu/sports', { waitUntil: quick ? 'domcontentloaded' : 'networkidle2', timeout: 60000 });
     if (menuOnly) { const m = await get(MENU); if (m.status !== 200) throw refuse('menu', m.status); return menuOf(JSON.parse(m.body)); }
-    const r = await get(OURS); if (r.status !== 200) throw refuse('list', r.status);
+    const js = []; for (const u of OURS) { const r = await get(u); if (r.status !== 200) throw refuse('list', r.status); js.push(JSON.parse(r.body)); }
     const at = new Date().toISOString(), all = quick ? null : await get(MENU); if (all && all.status !== 200) throw refuse('menu', all.status);
-    const snap = { at, page: p ? p.status() : null, ...snapshot(JSON.parse(r.body)), menu: all ? menuOf(JSON.parse(all.body)).filter(([id]) => !CODE.has(id)) : [] }, now = Date.parse(at);
+    const snap = { at, page: p ? p.status() : null, ...snapshot(joined(js)), menu: all ? menuOf(JSON.parse(all.body)).filter(([id]) => !CODE.has(id)) : [] }, now = Date.parse(at);
     const had = justRead(table, now), all_ = Object.values(snap.leagues).flat(); for (const x of all_) if (had.has(x[6])) x[5] = had.get(x[6]);
     const near = Object.entries(snap.leagues).filter(([c]) => !quick || !UNCOMPARED.has(c)).flatMap(([, l]) => l).filter((x) => !x[5]).map((x) => [Date.parse(snap.starts[x[6]]), x]).filter(([t]) => t > now && t - now < LADDER_H * 36e5).sort((a, b) => a[0] - b[0]).slice(0, ladders ? LADDERS : 0);
     snap.ladders = 0; snap.taken = all_.filter((x) => x[5]).length;
@@ -135,6 +139,8 @@ async function selfTest() {
     markets: [1, 2].flatMap((i) => [{ id: i * 10, typeId: 219, oddIds: [i * 100, i * 100 + 1] }, { id: i * 10 + 1, typeId: 223, sv: '-4.5', oddIds: [i * 100 + 2, i * 100 + 3] }]),
     odds: [1, 2].flatMap((i) => [1.5, 2.5, 1.85, 1.86].map((price, k) => ({ id: i * 100 + k, price }))) };
   const s = snapshot(j); assert.deepStrictEqual(s, { leagues: { ACB: [['12-31T19:00', 'H1', 'A1', [1.5, 2.5], [-4.5, 1.85, 1.86], null, 1]] }, starts: { 1: '2026-12-31T19:00:00Z' } });
+  assert.deepStrictEqual(snapshot(joined([{ events: [], markets: [], odds: [] }, j])), s); assert.throws(() => joined([j, {}]), /shape/);
+  assert.ok(groups([...Array(60).keys()]).every((g) => g.length <= 25) && groups([...Array(60).keys()]).flat().length === 60);
   assert.deepStrictEqual(menuOf({ sports: [{ id: 67, catIds: [5] }], categories: [{ id: 5, name: 'Svájc', champIds: [3418] }, { id: 6, name: 'Svájc', champIds: [3059] }], champs: [{ id: 3418, name: 'SB Liga', eventsCount: 4 }, { id: 3059, name: 'foci', eventsCount: 7 }] }), [[3418, 'Svájc: SB Liga', 4]]); assert.throws(() => menuOf({}), /menu/);
   assert.throws(() => snapshot({ events: [] }), /shape/); assert.throws(() => snapshot({ events: [{ status: 0, name: 'A - B' }], markets: [], odds: [] }), /shape/);
   const at = (h) => `2026-12-30T0${h}:00:00.000Z`, none = { leagues: {}, starts: {} }, st = fold({}, { at: at(1), ...none }), v = JSON.parse(JSON.stringify(s));
